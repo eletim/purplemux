@@ -28,4 +28,10 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/codex-fixture" @openai/codex@0.163.0
           echo "$RUNNER_TEMP/codex-fixture/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Record terminal test runtime
+        run: |
+          node --version
+          tmux -V
+          dpkg-query -W tmux
+          node -p 'require("node-pty/package.json").version'
       - run: pnpm test

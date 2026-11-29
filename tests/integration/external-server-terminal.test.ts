@@ -319,6 +319,15 @@ describe('shared terminal path for discovered external windows', () => {
   }, 20_000);
 
   it('rejects client drift before input, resize, or another window output can cross the boundary', async () => {
+    // Observe the actual PTY resize call as well as shared pane geometry.
+    const target = await import('@/lib/tmux-target');
+    const attach = target.attachTmuxPty;
+    let resize: ReturnType<typeof vi.spyOn> | undefined;
+    vi.spyOn(target, 'attachTmuxPty').mockImplementation(async (...args) => {
+      const client = await attach(...args);
+      resize = vi.spyOn(client, 'resize');
+      return client;
+    });
     const connected = await connect();
     await vi.waitFor(() => expect(connected.output()).toContain('FIRST_WINDOW'));
     const clientTty = tmux('list-clients', '-F', '#{client_flags}\t#{client_tty}')
@@ -332,9 +341,13 @@ describe('shared terminal path for discovered external windows', () => {
 
     await vi.waitFor(() => expect(connected.closed()?.code).toBe(1008));
     expect(tmux('capture-pane', '-p', '-t', '$0:@1')).not.toContain('MISROUTED_INPUT');
-    expect(tmux('display-message', '-p', '-t', '$0:@1', '#{pane_width}:#{pane_height}'))
-      .toBe(secondSize);
+    const finalSize = tmux('display-message', '-p', '-t', '$0:@1', '#{pane_width}:#{pane_height}');
+    const geometry = { before: secondSize, after: finalSize, resizeCalls: resize!.mock.calls,
+      status: tmux('show-options', '-v', '-t', '$0', 'status'),
+      clients: tmux('list-clients', '-F', '#{client_width}:#{client_height}:#{client_flags}') };
+    expect(finalSize, JSON.stringify(geometry)).toBe(secondSize);
     expect(connected.output()).not.toContain('SECOND_WINDOW');
+    expect(resize).not.toHaveBeenCalled();
   });
 
   it('permanently rejects display-client session drift even after it returns', async () => {
