@@ -356,6 +356,13 @@ describe('real public workspace deletion contract', () => {
     const home = await fs.mkdtemp(path.join(os.tmpdir(), 'purplemux-public-delete-'));
     tempHomes.push(home);
     const base = path.join(home, '.purplemux');
+    // The deletion guard must observe an available managed server, not the
+    // developer's shared purple socket (or a missing CI server).
+    const managedSocket = path.join(home, `tmux-${process.getuid?.()}`, 'purple');
+    await fs.mkdir(path.dirname(managedSocket), { recursive: true, mode: 0o700 });
+    tmuxSockets.push(managedSocket);
+    execFileSync('tmux', ['-f', '/dev/null', '-S', managedSocket,
+      'new-session', '-d', '-s', 'fixture-control', 'sleep 300']);
     const emptyLayout = {
       root: { type: 'pane', id: 'pane-1', tabs: [], activeTabId: null },
       activePaneId: 'pane-1', updatedAt: '2026-09-05T00:00:00.000Z',
@@ -378,6 +385,8 @@ describe('real public workspace deletion contract', () => {
       env: {
         ...process.env,
         HOME: home,
+        TMUX_TMPDIR: home,
+        __PMUX_PRISTINE_ENV: '',
         PORT: '0',
         HOST: 'localhost',
         NEXT_TELEMETRY_DISABLED: '1',
@@ -409,6 +418,8 @@ describe('real public workspace deletion contract', () => {
       workspaceId: 'ws-target', status: 'absent', deleted: false,
     });
 
+    expect(execFileSync('tmux', ['-S', managedSocket, 'list-sessions', '-F', '#{session_name}'],
+      { encoding: 'utf8' }).trim()).toBe('fixture-control');
     const stored = JSON.parse(await fs.readFile(path.join(base, 'workspaces.json'), 'utf8'));
     expect(stored.workspaces.map((workspace: { id: string }) => workspace.id)).toEqual(['ws-control']);
     await expect(fs.access(path.join(base, 'workspaces', 'ws-target'))).rejects.toThrow();

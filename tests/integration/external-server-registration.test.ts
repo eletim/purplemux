@@ -370,7 +370,9 @@ describe('external tmux server registrations', () => {
     await expect(store.createExternalSessionWindow(server.id,
       { id: '$0', sessionCreated, requestId: 'window-create-1' })).resolves.toEqual(created);
     expect(tmux('list-windows', '-t', '$0', '-F', '#{window_id}').split('\n')).toEqual(['@0', '@1']);
-    expect(tmux('show-options', '-v', '-t', '$0', '@purplemux_provenance')).toBe('');
+    // Query the option names: absent differs from a present-but-empty marker.
+    expect(tmux('show-options', '-t', '$0').split('\n').map(line => line.split(/\s/)[0]))
+      .not.toContain('@purplemux_provenance');
 
     await expect(store.createExternalSessionWindow(server.id,
       { id: '$0', sessionCreated: String(Number(sessionCreated) - 1), requestId: 'window-drift' }))
