@@ -26,3 +26,17 @@ describe('terminal live identity',()=>{
   mocks.providers=[provider(null)];expect(await m.acceptsTerminalHook('tmux-test','codex','current')).toBe(false);
  });
 });
+
+it('scan/poll metadata ignores an old saved terminal session and follows current identity',async()=>{
+ const readRuntimeSnapshot=vi.fn(async()=>({lastAssistantSnippet:'current',currentAction:null}));
+ mocks.providers=[{...provider('current'),readRuntimeSnapshot}];
+ const m=getStatusManager() as unknown as {readObservedTab:(pane:unknown,tab:unknown)=>Promise<{sessionId:string|null;jsonlPath:string|null}>};
+ const tab={id:'t',sessionName:'tmux',panelType:'terminal',agentState:{providerId:'codex',sessionId:'old',jsonlPath:'/old'}};
+ expect(await m.readObservedTab({pid:123},tab)).toMatchObject({sessionId:'current',jsonlPath:'/current/current'});
+ expect(readRuntimeSnapshot).toHaveBeenCalledWith('/current/current');
+ mocks.providers=[provider(null)];
+ expect(await m.readObservedTab({pid:123},tab)).toMatchObject({sessionId:null,jsonlPath:null});
+ mocks.providers=[provider('old','not-running')];
+ expect(await m.readObservedTab({pid:123},tab)).toMatchObject({sessionId:null,jsonlPath:null});
+ expect(readRuntimeSnapshot).toHaveBeenCalledTimes(1);
+});
