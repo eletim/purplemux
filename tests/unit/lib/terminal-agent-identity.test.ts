@@ -51,3 +51,22 @@ it('Claude startup uses current identity without a transcript and drops stale sa
  current.detectActiveSession.mockResolvedValue({status:'not-running',sessionId:'old',jsonlPath:'/old',pid:123,startedAt:1,cwd:'/work'});
  expect(await m.readObservedTab({pid:123},tab)).toMatchObject({sessionId:null,jsonlPath:null});
 });
+
+it('Claude identity read follows the current process across stale hook, null observation and reconnect',async()=>{
+ const current={...provider('current'),id:'claude',detectActiveSession:vi.fn(async():Promise<ISessionInfo>=>({status:'running',sessionId:'current',jsonlPath:null,pid:123,startedAt:1,cwd:'/work'})),readRuntimeSnapshot:vi.fn()};
+ mocks.providers=[current];
+ const manager=getStatusManager();
+ manager.registerTab('terminal-test',{workspaceId:'w',tabName:'claude',tmuxSession:'tmux-test',panelType:'claude-code',cliState:'idle',agentSessionId:'current'});
+ const reader=manager as unknown as {readObservedTab:(pane:unknown,tab:unknown)=>Promise<unknown>};
+ const tab={id:'terminal-test',sessionName:'tmux-test',panelType:'claude-code',claudeSessionId:'stale',claudeJsonlPath:'/stale'};
+ // Existing hook metadata is not current-process evidence for the read path.
+ manager.applyAgentHookMeta('claude','tmux-test',{sessionId:'stale',jsonlPath:'/stale'});
+ expect(await reader.readObservedTab({pid:123},tab)).toMatchObject({sessionId:'current',jsonlPath:null});
+ current.detectActiveSession.mockResolvedValue({status:'running',sessionId:null,jsonlPath:null,pid:123,startedAt:1,cwd:'/work'});
+ expect(await reader.readObservedTab({pid:123},tab)).toMatchObject({sessionId:null,jsonlPath:null});
+ // A new process generation must supply its own identity; the old hook is not a fallback.
+ current.detectActiveSession.mockResolvedValue({status:'running',sessionId:'replacement',jsonlPath:null,pid:456,startedAt:2,cwd:'/work'});
+ expect(await reader.readObservedTab({pid:456},tab)).toMatchObject({sessionId:'replacement',jsonlPath:null});
+ expect(current.detectActiveSession).toHaveBeenLastCalledWith(456);
+ expect(current.readRuntimeSnapshot).not.toHaveBeenCalled();
+});
