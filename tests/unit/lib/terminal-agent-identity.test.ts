@@ -28,7 +28,7 @@ describe('terminal live identity',()=>{
 });
 
 it('scan/poll metadata ignores an old saved terminal session and follows current identity',async()=>{
- const readRuntimeSnapshot=vi.fn(async()=>({lastAssistantSnippet:'current',currentAction:null}));
+ const readRuntimeSnapshot=vi.fn(async()=>({lastAssistantSnippet:'current',currentAction:null,idle:true,stale:false,reset:false,lastEntryTs:1,staleMs:0,interrupted:false}));
  mocks.providers=[{...provider('current'),readRuntimeSnapshot}];
  const m=getStatusManager() as unknown as {readObservedTab:(pane:unknown,tab:unknown)=>Promise<{sessionId:string|null;jsonlPath:string|null}>};
  const tab={id:'t',sessionName:'tmux',panelType:'terminal',agentState:{providerId:'codex',sessionId:'old',jsonlPath:'/old'}};
