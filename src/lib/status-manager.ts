@@ -160,7 +160,7 @@ class StatusManager {
           terminalStatus,
           listeningPorts,
           ...entryAgentFields(provider, tab, detected.jsonlPath),
-          ...(detected.terminalAgent ? {agentSessionId:detected.sessionId} : {}),
+          ...(detected.observedIdentity ? {agentSessionId:detected.sessionId} : {}),
           lastUserMessage: tab.lastUserMessage,
           lastAssistantMessage: detected.lastAssistantSnippet,
           currentAction: detected.currentAction,
@@ -212,15 +212,23 @@ class StatusManager {
 
   private async readObservedTab(paneInfo: IPaneInfo | undefined, tab: ITab) {
     const configured = getProviderByPanelType(tab.panelType);
+    if (configured?.id === 'claude') {
+      const info = paneInfo?.pid ? await configured.detectActiveSession(paneInfo.pid) : null;
+      const current = info?.status === 'running' ? info : null;
+      const snapshot = current?.jsonlPath ? await configured.readRuntimeSnapshot(current.jsonlPath) : null;
+      return { provider: configured, observedIdentity: true, sessionId: current?.sessionId ?? null,
+        jsonlPath: current?.jsonlPath ?? null, lastAssistantSnippet: snapshot?.lastAssistantSnippet ?? null,
+        currentAction: snapshot?.currentAction ?? null };
+    }
     if (configured || (tab.panelType && tab.panelType !== 'terminal')) {
-      return { ...await this.readTabMetadata(paneInfo, configured, tab), provider: configured, terminalAgent: false, sessionId: null };
+      return { ...await this.readTabMetadata(paneInfo, configured, tab), provider: configured, observedIdentity: false, sessionId: null };
     }
     const detected = paneInfo?.pid ? await detectTerminalAgentSession(paneInfo.pid) : null;
     const provider = detected?.provider ?? null;
     const info = detected?.info;
     const snapshot = provider && info?.sessionId && info.jsonlPath
       ? await provider.readRuntimeSnapshot(info.jsonlPath) : null;
-    return { provider, terminalAgent: true, sessionId: info?.sessionId ?? null,
+    return { provider, observedIdentity: true, sessionId: info?.sessionId ?? null,
       jsonlPath: info?.jsonlPath ?? null, lastAssistantSnippet: snapshot?.lastAssistantSnippet ?? null,
       currentAction: snapshot?.currentAction ?? null };
   }
@@ -365,7 +373,7 @@ class StatusManager {
             terminalStatus,
             listeningPorts,
             ...entryAgentFields(provider, tab, detected.jsonlPath),
-          ...(detected.terminalAgent ? {agentSessionId:detected.sessionId} : {}),
+          ...(detected.observedIdentity ? {agentSessionId:detected.sessionId} : {}),
             lastUserMessage: tab.lastUserMessage,
             lastAssistantMessage: detected.lastAssistantSnippet,
             currentAction: detected.currentAction,
@@ -391,9 +399,9 @@ class StatusManager {
         existing.workspaceId = ws.id;
         existing.panelType = tab.panelType;
         existing.agentProviderId = provider?.id;
-        existing.agentSessionId = refreshed.terminalAgent ? refreshed.sessionId : provider?.sessionIdFromJsonlPath(refreshed.jsonlPath)
+        existing.agentSessionId = refreshed.observedIdentity ? refreshed.sessionId : provider?.sessionIdFromJsonlPath(refreshed.jsonlPath)
           ?? provider?.readSessionId(tab) ?? null;
-        existing.jsonlPath = refreshed.terminalAgent ? refreshed.jsonlPath : refreshed.jsonlPath ?? existing.jsonlPath;
+        existing.jsonlPath = refreshed.observedIdentity ? refreshed.jsonlPath : refreshed.jsonlPath ?? existing.jsonlPath;
         existing.lastUserMessage = tab.lastUserMessage;
 
         if (processChanged) {

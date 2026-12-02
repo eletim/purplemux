@@ -1,4 +1,5 @@
 import path from 'path';
+import { randomUUID } from 'crypto';
 import {
   detectActiveSession as detectClaudeSession,
   isClaudeRunning,
@@ -90,7 +91,7 @@ export const claudeProvider: IAgentProvider = {
     withLaunchEnvironment(await buildClaudeResumeCommand(sessionId, workspaceId)),
   buildLaunchCommand: async ({ workspaceId, launch }) => {
     const flags = await buildClaudeFlags(workspaceId, launch);
-    return withLaunchEnvironment(`claude ${flags}`);
+    return withLaunchEnvironment(`claude ${launch ? '' : `--session-id ${randomUUID()} `}${flags}`);
   },
 
   readSessionId: (tab) => readField(tab, 'sessionId'),

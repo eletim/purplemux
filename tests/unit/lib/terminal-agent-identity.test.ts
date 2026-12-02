@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import type { ISessionInfo } from '@/types/timeline';
 import type { IAgentProvider } from '@/lib/providers/types';
 const mocks=vi.hoisted(()=>({providers:[] as IAgentProvider[],panePid:vi.fn(async()=>123)}));
-vi.mock('@/lib/providers/registry',()=>({listProviders:()=>mocks.providers,getProviderByPanelType:()=>null,getProvider:(id:string)=>mocks.providers.find(p=>p.id===id)??null}));
+vi.mock('@/lib/providers/registry',()=>({listProviders:()=>mocks.providers,getProviderByPanelType:(type:string)=>type==='claude-code'?mocks.providers.find(p=>p.id==='claude')??null:null,getProvider:(id:string)=>mocks.providers.find(p=>p.id===id)??null}));
 vi.mock('@/lib/tmux',async(original)=>({...await original<typeof import('@/lib/tmux')>(),getSessionPanePid:mocks.panePid}));
 import {detectTerminalAgentSession} from '@/lib/providers/session-scan';
 import {getStatusManager} from '@/lib/status-manager';
@@ -39,4 +40,14 @@ it('scan/poll metadata ignores an old saved terminal session and follows current
  mocks.providers=[provider('old','not-running')];
  expect(await m.readObservedTab({pid:123},tab)).toMatchObject({sessionId:null,jsonlPath:null});
  expect(readRuntimeSnapshot).toHaveBeenCalledTimes(1);
+});
+
+it('Claude startup uses current identity without a transcript and drops stale saved identity',async()=>{
+ const current={...provider('fresh'),id:'claude',detectActiveSession:vi.fn(async():Promise<ISessionInfo>=>({status:'running',sessionId:'fresh',jsonlPath:null,pid:123,startedAt:1,cwd:'/work'})),readRuntimeSnapshot:vi.fn()};
+ mocks.providers=[current];
+ const m=getStatusManager() as unknown as {readObservedTab:(pane:unknown,tab:unknown)=>Promise<unknown>};
+ const tab={id:'c',sessionName:'tmux',panelType:'claude-code',claudeSessionId:'old',claudeJsonlPath:'/old'};
+ expect(await m.readObservedTab({pid:123},tab)).toMatchObject({sessionId:'fresh',jsonlPath:null,observedIdentity:true});expect(current.readRuntimeSnapshot).not.toHaveBeenCalled();
+ current.detectActiveSession.mockResolvedValue({status:'not-running',sessionId:'old',jsonlPath:'/old',pid:123,startedAt:1,cwd:'/work'});
+ expect(await m.readObservedTab({pid:123},tab)).toMatchObject({sessionId:null,jsonlPath:null});
 });

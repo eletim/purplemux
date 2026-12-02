@@ -50,19 +50,28 @@ export const toClaudeProjectName = (dirPath: string): string => {
   return `${sanitized.slice(0, MAX_SANITIZED_LENGTH)}-${hash}`;
 };
 
+export const claudeSessionFromProcessArgs = (args: string): string | null => {
+  // Match the running executable, never a shell's command text or an unrelated argv value.
+  if (!/^(?:\S*\/)?claude(?:\s|$)/.test(args) && !/^(?:\S*\/)?node\s+\S*\/(?:claude|claude\.js)(?:\s|$)/.test(args)) return null;
+  const matches = [...args.matchAll(/(?:^|\s)--(?:session-id|resume)(?:=|\s+)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?=\s|$)/gi)];
+  return matches.length === 1 ? matches[0][1] : null;
+};
+
 const getClaudeSessionFromArgs = async (
   childPids: number[],
-): Promise<{ pid: number; sessionId: string; cwd: string | null } | null> => {
+): Promise<{ pid: number; sessionId: string; cwd: string | null } | null | false> => {
+  let found: { pid: number; sessionId: string; cwd: string | null } | null = null;
   for (const pid of childPids) {
     const args = await getProcessArgs(pid);
     if (!args) continue;
-    const match = args.match(/claude\s+--resume\s+([0-9a-f-]{36})/);
-    if (match) {
+    const sessionId = claudeSessionFromProcessArgs(args);
+    if (sessionId) {
       const cwd = await getProcessCwd(pid);
-      return { pid, sessionId: match[1], cwd };
+      if (found) return false; // Multiple current sessions are not an identity proof.
+      found = { pid, sessionId, cwd };
     }
   }
-  return null;
+  return found;
 };
 
 const readPidFile = async (filePath: string): Promise<IPidFileData | null> => {
@@ -133,6 +142,26 @@ export const detectActiveSession = async (panePid: number, preloadedChildPids?: 
   const allPids = [...directChildPids, ...grandchildPids];
   const childPidSet = new Set(allPids);
 
+  const fromArgs = await getClaudeSessionFromArgs([...new Set(allPids)]);
+  if (fromArgs === false) return { status: 'not-running', sessionId: null, jsonlPath: null, pid: null, startedAt: null, cwd: null };
+  if (fromArgs) {
+    const cwd = fromArgs.cwd;
+    if (cwd) {
+      const projectName = toClaudeProjectName(cwd);
+      const projectDir = path.join(PROJECTS_DIR, projectName);
+      const jsonlPath = await findJsonlPath(projectDir, fromArgs.sessionId);
+      return {
+        status: 'running',
+        sessionId: fromArgs.sessionId,
+        jsonlPath,
+        pid: fromArgs.pid,
+        startedAt: null,
+        cwd,
+      };
+    }
+  }
+
+
   try {
     const pidFiles = await fs.readdir(SESSIONS_DIR);
     const jsonFiles = pidFiles.filter((f) => f.endsWith('.json'));
@@ -181,24 +210,6 @@ export const detectActiveSession = async (panePid: number, preloadedChildPids?: 
     }
   } catch {
     // sessions dir doesn't exist yet
-  }
-
-  const fromArgs = await getClaudeSessionFromArgs(allPids);
-  if (fromArgs) {
-    const cwd = fromArgs.cwd;
-    if (cwd) {
-      const projectName = toClaudeProjectName(cwd);
-      const projectDir = path.join(PROJECTS_DIR, projectName);
-      const jsonlPath = await findJsonlPath(projectDir, fromArgs.sessionId);
-      return {
-        status: 'running',
-        sessionId: fromArgs.sessionId,
-        jsonlPath,
-        pid: fromArgs.pid,
-        startedAt: null,
-        cwd,
-      };
-    }
   }
 
   return { status: 'not-running', sessionId: null, jsonlPath: null, pid: null, startedAt: null, cwd: null };
