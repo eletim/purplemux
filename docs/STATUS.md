@@ -572,3 +572,15 @@ Auto-fired from the `applyCliState` call path:
 The idempotent guard at the top of the function (`prevState === newState`) blocks duplicate calls, so callers don't have to track state.
 
 "Silent" paths such as `resolveUnknown` / `dismissTab` / busy-stuck safety net / server restart recovery suppress the push by passing `{ silent: true }`.
+
+### Agents launched in terminal panels
+
+Panel type describes presentation, not proof of the current executable. Terminal
+panels obtain provider/session identity from the existing live process detectors;
+saved `agentState` is never used as a current-session fallback. Multiple detected
+providers and a running process without a verified session remain unconfirmed.
+Codex hooks on terminal panels must match this live identity before applying
+metadata/events. Polling and result reads use that same identity, so a hook cannot
+promote an old saved session only for polling to erase it. No cwd-based session
+fallback is enabled. A plain fresh CLI for which the detector has no session
+binding may therefore remain unconfirmed; this is not proof it has stopped.

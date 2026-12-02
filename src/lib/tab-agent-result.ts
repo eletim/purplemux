@@ -167,18 +167,28 @@ export const readTabAgentResult = async (
 
   const panelType = found.tab.panelType ?? 'terminal';
   const persistedProvider = dependencies.getProviderByPanelType(panelType);
-  if (!persistedProvider) {
+  const liveStatus = dependencies.getLiveStatus(tabId);
+  const terminalProvider = panelType === 'terminal' && liveStatus?.workspaceId === workspaceId && (liveStatus.panelType ?? 'terminal') === panelType && liveStatus.agentProviderId
+    ? dependencies.getProvider(liveStatus.agentProviderId) : null;
+  if (!persistedProvider && !terminalProvider) {
     return unavailableResult(found, null, 'not-applicable', 'non-agent-tab');
   }
 
-  const liveStatus = dependencies.getLiveStatus(tabId);
+  if (terminalProvider) {
+    const panePid = await dependencies.getSessionPanePid(found.tab.sessionName);
+    const current = panePid ? await terminalProvider.detectActiveSession(panePid) : null;
+    if (current?.status !== 'running' || !current.sessionId || current.sessionId !== liveStatus?.agentSessionId) {
+      return unavailableResult(found, terminalProvider, 'unavailable', 'agent-session-id-unavailable');
+    }
+  }
   const liveProvider = liveStatus?.agentProviderId
     ? dependencies.getProvider(liveStatus.agentProviderId)
     : null;
   const hasMatchingLiveIdentity = liveStatus?.workspaceId === workspaceId
     && (liveStatus.panelType ?? 'terminal') === panelType
-    && liveProvider?.panelType === panelType;
+    && !!liveProvider && (liveProvider.panelType === panelType || liveProvider === terminalProvider);
   const provider = hasMatchingLiveIdentity ? liveProvider : persistedProvider;
+  if (!provider) return unavailableResult(found, null, 'unavailable', 'agent-session-id-unavailable');
 
   let agentSessionId = hasMatchingLiveIdentity
     ? liveStatus.agentSessionId ?? null

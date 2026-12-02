@@ -50,3 +50,13 @@ export const isAnyAgentRunning = async (
   }
   return false;
 };
+
+// A terminal's saved metadata is history, not current execution identity.
+export const detectTerminalAgentSession = async (panePid: number): Promise<IProviderSessionScan> => {
+  const running: IProviderSessionScan[] = [];
+  for (const provider of listProviders()) {
+    const info = await provider.detectActiveSession(panePid);
+    if (info.status === 'running') running.push({ provider, info });
+  }
+  return running.length === 1 ? running[0] : { provider: null, info: NOT_RUNNING };
+};
