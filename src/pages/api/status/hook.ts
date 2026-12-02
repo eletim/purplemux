@@ -46,6 +46,7 @@ const handleCodexHook = async (req: NextApiRequest, res: NextApiResponse) => {
     return res.status(204).end();
   }
   const statusManager = getStatusManager();
+  if (!await statusManager.acceptsTerminalHook(tmuxSession, 'codex', payload.session_id)) return res.status(204).end();
   const { result, translation } = processCodexHookPayload(payload);
   const applied = translation.meta
     ? statusManager.applyAgentHookMeta('codex', tmuxSession, translation.meta)

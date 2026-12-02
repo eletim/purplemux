@@ -1,0 +1,28 @@
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import type { IAgentProvider } from '@/lib/providers/types';
+const mocks=vi.hoisted(()=>({providers:[] as IAgentProvider[],panePid:vi.fn(async()=>123)}));
+vi.mock('@/lib/providers/registry',()=>({listProviders:()=>mocks.providers,getProviderByPanelType:()=>null,getProvider:(id:string)=>mocks.providers.find(p=>p.id===id)??null}));
+vi.mock('@/lib/tmux',async(original)=>({...await original<typeof import('@/lib/tmux')>(),getSessionPanePid:mocks.panePid}));
+import {detectTerminalAgentSession} from '@/lib/providers/session-scan';
+import {getStatusManager} from '@/lib/status-manager';
+const provider=(sessionId:string|null,status='running')=>({id:'codex',detectActiveSession:vi.fn(async()=>({status,sessionId,jsonlPath:sessionId?'/current/'+sessionId:null,pid:123,startedAt:1,cwd:'/work'}))} as unknown as IAgentProvider);
+afterEach(()=>{mocks.providers=[];getStatusManager().removeTab('terminal-test');});
+describe('terminal live identity',()=>{
+ it('reads current execution and never chooses saved session or cwd fallback',async()=>{
+  mocks.providers=[provider('current')];const x=await detectTerminalAgentSession(123);
+  expect(x.info.sessionId).toBe('current');expect(mocks.providers[0].detectActiveSession).toHaveBeenCalledWith(123);
+ });
+ it('does not invent identity for stopped, ambiguous or session-unknown processes',async()=>{
+  mocks.providers=[provider('old','not-running')];expect((await detectTerminalAgentSession(123)).provider).toBeNull();
+  mocks.providers=[provider('one'),{...provider('two'),id:'claude'}];expect((await detectTerminalAgentSession(123)).provider).toBeNull();
+  mocks.providers=[provider(null)];expect((await detectTerminalAgentSession(123)).info.sessionId).toBeNull();
+ });
+ it('requires current process/session verification before a terminal hook can apply',async()=>{
+  const m=getStatusManager();m.registerTab('terminal-test',{workspaceId:'w',tabName:'terminal',tmuxSession:'tmux-test',panelType:'terminal',cliState:'idle',agentSessionId:null});
+  expect(m.applyAgentHookMeta('codex','tmux-test',{sessionId:'old'})).toBeNull();
+  mocks.providers=[provider('current')];expect(await m.acceptsTerminalHook('tmux-test','codex','old')).toBe(false);
+  expect(await m.acceptsTerminalHook('tmux-test','codex','current')).toBe(true);
+  expect(m.applyAgentHookMeta('codex','tmux-test',{sessionId:'current'})).not.toBeNull();
+  mocks.providers=[provider(null)];expect(await m.acceptsTerminalHook('tmux-test','codex','current')).toBe(false);
+ });
+});

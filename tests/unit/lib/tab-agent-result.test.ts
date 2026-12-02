@@ -435,3 +435,16 @@ describe('readTabAgentResult', () => {
     });
   });
 });
+
+it('terminal result needs current execution identity and refuses a stale live or saved session',async()=>{
+ const jsonlPath=await makeJsonl([codexLine('agent_message','2026-08-29T00:00:00Z',{message:'CURRENT'}),codexLine('task_complete','2026-08-29T00:00:01Z')]);
+ const detect=vi.fn(async()=>({status:'running' as const,sessionId:'session-live',jsonlPath,pid:123,startedAt:1,cwd:'/work'}));
+ const provider={...codexProvider,detectActiveSession:detect};
+ const tab=makeTab('terminal',provider,'old-session',null);
+ const deps=makeDependencies(tab,provider,{getProviderByPanelType:()=>null,getSessionPanePid:async()=>123,getLiveStatus:()=>liveStatus({panelType:'terminal'}),resolveProviderJsonlPath:async()=>jsonlPath});
+ expect(await readTabAgentResult('ws-1','tab-1',deps)).toMatchObject({status:'completed',text:'CURRENT',agentSessionId:'session-live'});
+ detect.mockResolvedValue({...await detect(),sessionId:'other'});
+ expect(await readTabAgentResult('ws-1','tab-1',deps)).toMatchObject({status:'unavailable',reason:'agent-session-id-unavailable'});
+ deps.getLiveStatus=()=>null;
+ expect(await readTabAgentResult('ws-1','tab-1',deps)).toMatchObject({status:'not-applicable',text:null});
+});
