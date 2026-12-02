@@ -233,6 +233,24 @@ class StatusManager {
       currentAction: snapshot?.currentAction ?? null };
   }
 
+  async getObservedForClient(workspaceId: string, tab: ITab): Promise<IClientTabStatusEntry | null> {
+    const entry = this.tabs.get(tab.id);
+    if (!entry || entry.workspaceId !== workspaceId || entry.tmuxSession !== tab.sessionName) return null;
+    if (getProviderByPanelType(tab.panelType)?.id !== 'claude') return this.getForClient(tab.id);
+    const pid = await getSessionPanePid(tab.sessionName);
+    const observed = await this.readObservedTab(pid ? {pid, command: '', path: '', windowActivity: 0} : undefined, tab);
+    if (this.tabs.get(tab.id) !== entry || await getSessionPanePid(tab.sessionName) !== pid) return null;
+    // A prior session's start event cannot authorize a replacement session.
+    if (entry.agentSessionId && entry.agentSessionId !== observed.sessionId) {
+      entry.lastEvent = null;
+      entry.cliState = 'unknown';
+    }
+    entry.agentProviderId = observed.provider?.id;
+    entry.agentSessionId = observed.sessionId;
+    entry.jsonlPath = observed.jsonlPath;
+    return this.getForClient(tab.id);
+  }
+
   async acceptsTerminalHook(tmuxSession: string, providerId: string, sessionId?: string | null): Promise<boolean> {
     const tabId = this.findTabIdBySession(tmuxSession);
     const entry = tabId ? this.tabs.get(tabId) : null;

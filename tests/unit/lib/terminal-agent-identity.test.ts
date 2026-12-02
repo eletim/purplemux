@@ -70,3 +70,13 @@ it('Claude identity read follows the current process across stale hook, null obs
  expect(current.detectActiveSession).toHaveBeenLastCalledWith(456);
  expect(current.readRuntimeSnapshot).not.toHaveBeenCalled();
 });
+
+it('HTTP reads refresh a hook-created Claude entry without waiting for a background poll',async()=>{
+ mocks.providers=[{...provider('fresh'),id:'claude',detectActiveSession:vi.fn(async()=>({status:'running',sessionId:'fresh',jsonlPath:null,pid:123,startedAt:1,cwd:'/work'}))} as unknown as IAgentProvider];
+ const m=getStatusManager();m.registerTab('terminal-test',{workspaceId:'w',tabName:'claude',tmuxSession:'tmux-test',panelType:'claude-code',cliState:'idle',agentSessionId:null,lastEvent:{name:'session-start',at:1,seq:1}});
+ const tab={id:'terminal-test',sessionName:'tmux-test',panelType:'claude-code'} as import('@/types/terminal').ITab;
+ expect(await m.getObservedForClient('w',tab)).toMatchObject({agentSessionId:'fresh',lastEvent:{name:'session-start'}});
+ mocks.providers=[{...provider('replacement'),id:'claude',detectActiveSession:vi.fn(async()=>({status:'running',sessionId:'replacement',jsonlPath:null,pid:456,startedAt:2,cwd:'/work'}))} as unknown as IAgentProvider];
+ expect(await m.getObservedForClient('w',tab)).toMatchObject({agentSessionId:'replacement',cliState:'unknown',lastEvent:null});
+ expect(await m.getObservedForClient('other',tab)).toBeNull();
+});

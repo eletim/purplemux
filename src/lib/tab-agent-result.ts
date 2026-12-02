@@ -45,7 +45,7 @@ export interface ITabAgentResult {
 
 export interface ITabAgentResultDependencies {
   findTab: typeof findTab;
-  getLiveStatus: (tabId: string) => IClientTabStatusEntry | null;
+  getLiveStatus: (tabId: string, found: ITabLocation) => IClientTabStatusEntry | null | Promise<IClientTabStatusEntry | null>;
   getProvider: typeof getProvider;
   getProviderByPanelType: typeof getProviderByPanelType;
   getSessionPanePid: typeof getSessionPanePid;
@@ -57,7 +57,7 @@ export interface ITabAgentResultDependencies {
 
 const defaultDependencies: ITabAgentResultDependencies = {
   findTab,
-  getLiveStatus: (tabId) => getStatusManager().getForClient(tabId),
+  getLiveStatus: (_tabId, found) => getStatusManager().getObservedForClient(found.workspaceId, found.tab),
   getProvider,
   getProviderByPanelType,
   getSessionPanePid,
@@ -167,7 +167,7 @@ export const readTabAgentResult = async (
 
   const panelType = found.tab.panelType ?? 'terminal';
   const persistedProvider = dependencies.getProviderByPanelType(panelType);
-  const liveStatus = dependencies.getLiveStatus(tabId);
+  const liveStatus = await dependencies.getLiveStatus(tabId, found);
   const terminalProvider = panelType === 'terminal' && liveStatus?.workspaceId === workspaceId && (liveStatus.panelType ?? 'terminal') === panelType && liveStatus.agentProviderId
     ? dependencies.getProvider(liveStatus.agentProviderId) : null;
   if (!persistedProvider && !terminalProvider) {

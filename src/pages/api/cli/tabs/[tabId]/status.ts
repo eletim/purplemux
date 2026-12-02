@@ -26,7 +26,7 @@ const handler = async (req: NextApiRequest, res: NextApiResponse) => {
 
   const panelType = found.tab.panelType ?? 'terminal';
   const provider = getProviderByPanelType(panelType);
-  const liveStatus = getStatusManager().getForClient(tabId);
+  const liveStatus = await getStatusManager().getObservedForClient(workspaceId, found.tab);
   const livePanelType = liveStatus?.panelType ?? 'terminal';
   const hasMatchingLiveStatus = liveStatus?.workspaceId === workspaceId
     && livePanelType === panelType;
