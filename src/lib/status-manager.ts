@@ -4,7 +4,7 @@ import { readLayoutFile, resolveLayoutFile, collectAllTabs, updateTabCliStatus, 
 import { getAllPanesInfo, getListeningPorts, SAFE_SHELLS, getPaneTitle, getSessionCwd, getSessionPanePid } from '@/lib/tmux';
 import { getChildPids } from '@/lib/process-utils';
 import { getProvider, getProviderByPanelType } from '@/lib/providers/registry';
-import { detectAnyActiveSession } from '@/lib/providers/session-scan';
+import { detectAnyActiveSession, detectTerminalAgentSession } from '@/lib/providers/session-scan';
 import type { IAgentProvider } from '@/lib/providers/types';
 import type { IAgentHookMetaPatch, TAgentWorkStateEvent } from '@/lib/providers/types';
 import { deriveAgentCliState } from '@/lib/agent-state-transition';
@@ -134,8 +134,8 @@ class StatusManager {
       const tabs = collectAllTabs(layout.root);
       for (const tab of tabs) {
         const paneInfo = panesInfo.get(tab.sessionName);
-        const provider = getProviderByPanelType(tab.panelType);
-        const detected = await this.readTabMetadata(paneInfo, provider, tab);
+        const detected = await this.readObservedTab(paneInfo, tab);
+        const provider = detected.provider;
         const persisted: TCliState = (tab.cliState as TCliState | undefined) ?? 'idle';
         const cliState: TCliState = persisted === 'busy' ? 'unknown' : persisted;
 
@@ -160,6 +160,7 @@ class StatusManager {
           terminalStatus,
           listeningPorts,
           ...entryAgentFields(provider, tab, detected.jsonlPath),
+          ...(detected.observedIdentity ? {agentSessionId:detected.sessionId} : {}),
           lastUserMessage: tab.lastUserMessage,
           lastAssistantMessage: detected.lastAssistantSnippet,
           currentAction: detected.currentAction,
@@ -184,7 +185,7 @@ class StatusManager {
     const entry = this.tabs.get(tabId);
     if (!entry || entry.cliState !== 'unknown') return;
 
-    const provider = getProviderByPanelType(entry.panelType);
+    const provider = entry.agentProviderId ? getProvider(entry.agentProviderId) : getProviderByPanelType(entry.panelType);
     const paneInfo = (await getAllPanesInfo()).get(entry.tmuxSession);
     const childPids = paneInfo?.pid ? await getChildPids(paneInfo.pid) : [];
     const agentRunning = paneInfo?.pid && provider
@@ -207,6 +208,60 @@ class StatusManager {
         return;
       }
     }
+  }
+
+  private async readObservedTab(paneInfo: IPaneInfo | undefined, tab: ITab) {
+    const configured = getProviderByPanelType(tab.panelType);
+    if (configured?.id === 'claude') {
+      const info = paneInfo?.pid ? await configured.detectActiveSession(paneInfo.pid) : null;
+      const current = info?.status === 'running' ? info : null;
+      const snapshot = current?.jsonlPath ? await configured.readRuntimeSnapshot(current.jsonlPath) : null;
+      return { provider: configured, observedIdentity: true, sessionId: current?.sessionId ?? null,
+        jsonlPath: current?.jsonlPath ?? null, lastAssistantSnippet: snapshot?.lastAssistantSnippet ?? null,
+        currentAction: snapshot?.currentAction ?? null };
+    }
+    if (configured || (tab.panelType && tab.panelType !== 'terminal')) {
+      return { ...await this.readTabMetadata(paneInfo, configured, tab), provider: configured, observedIdentity: false, sessionId: null };
+    }
+    const detected = paneInfo?.pid ? await detectTerminalAgentSession(paneInfo.pid) : null;
+    const provider = detected?.provider ?? null;
+    const info = detected?.info;
+    const snapshot = provider && info?.sessionId && info.jsonlPath
+      ? await provider.readRuntimeSnapshot(info.jsonlPath) : null;
+    return { provider, observedIdentity: true, sessionId: info?.sessionId ?? null,
+      jsonlPath: info?.jsonlPath ?? null, lastAssistantSnippet: snapshot?.lastAssistantSnippet ?? null,
+      currentAction: snapshot?.currentAction ?? null };
+  }
+
+  async getObservedForClient(workspaceId: string, tab: ITab): Promise<IClientTabStatusEntry | null> {
+    const entry = this.tabs.get(tab.id);
+    if (!entry || entry.workspaceId !== workspaceId || entry.tmuxSession !== tab.sessionName) return null;
+    if (getProviderByPanelType(tab.panelType)?.id !== 'claude') return this.getForClient(tab.id);
+    const pid = await getSessionPanePid(tab.sessionName);
+    const observed = await this.readObservedTab(pid ? {pid, command: '', path: '', windowActivity: 0} : undefined, tab);
+    if (this.tabs.get(tab.id) !== entry || await getSessionPanePid(tab.sessionName) !== pid) return null;
+    // A prior session's start event cannot authorize a replacement session.
+    if (entry.agentSessionId && entry.agentSessionId !== observed.sessionId) {
+      entry.lastEvent = null;
+      entry.cliState = 'unknown';
+    }
+    entry.agentProviderId = observed.provider?.id;
+    entry.agentSessionId = observed.sessionId;
+    entry.jsonlPath = observed.jsonlPath;
+    return this.getForClient(tab.id);
+  }
+
+  async acceptsTerminalHook(tmuxSession: string, providerId: string, sessionId?: string | null): Promise<boolean> {
+    const tabId = this.findTabIdBySession(tmuxSession);
+    const entry = tabId ? this.tabs.get(tabId) : null;
+    if (!entry) return false;
+    if (getProviderByPanelType(entry.panelType)) return true;
+    if (entry.panelType && entry.panelType !== 'terminal') return false;
+    const panePid = await getSessionPanePid(tmuxSession);
+    const detected = panePid ? await detectTerminalAgentSession(panePid) : null;
+    if (!sessionId || detected?.provider?.id !== providerId || detected.info.sessionId !== sessionId || this.tabs.get(tabId!) !== entry) return false;
+    entry.agentProviderId = providerId;entry.agentSessionId = sessionId;entry.jsonlPath = detected.info.jsonlPath;
+    return true;
   }
 
   private async readTabMetadata(
@@ -307,7 +362,8 @@ class StatusManager {
         knownTabIds.add(tab.id);
         const existing = this.tabs.get(tab.id);
         const paneInfo = panesInfo.get(tab.sessionName);
-        const provider = getProviderByPanelType(tab.panelType);
+        const refreshed = await this.readObservedTab(paneInfo, tab);
+        const provider = refreshed.provider;
 
         const { terminalStatus, listeningPorts } = provider
           ? { terminalStatus: 'idle' as const, listeningPorts: [] as number[] }
@@ -318,7 +374,7 @@ class StatusManager {
         if (!existing) {
           const persisted: TCliState = (tab.cliState as TCliState | undefined) ?? 'idle';
           const initialState: TCliState = persisted === 'busy' ? 'unknown' : persisted;
-          const detected = await this.readTabMetadata(paneInfo, provider, tab);
+          const detected = refreshed;
           // lastEvent는 메모리 전용이라 재시작 시 유실. persisted needs-input을 복원할 때는
           // 클라이언트 ack가 seq=0과 매칭할 baseline이 필요하므로 합성한다.
           const syntheticLastEvent: ILastEvent | null = initialState === 'needs-input'
@@ -335,6 +391,7 @@ class StatusManager {
             terminalStatus,
             listeningPorts,
             ...entryAgentFields(provider, tab, detected.jsonlPath),
+          ...(detected.observedIdentity ? {agentSessionId:detected.sessionId} : {}),
             lastUserMessage: tab.lastUserMessage,
             lastAssistantMessage: detected.lastAssistantSnippet,
             currentAction: detected.currentAction,
@@ -354,16 +411,15 @@ class StatusManager {
         const processChanged = existing.currentProcess !== currentProcess;
         const messageChanged = existing.lastUserMessage !== tab.lastUserMessage;
         const panelTypeChanged = existing.panelType !== tab.panelType;
-        const refreshed = await this.readTabMetadata(paneInfo, provider, tab);
         existing.tabName = tab.name || (newPaneTitle ? formatTabTitle(newPaneTitle, tab.panelType) : '');
         existing.currentProcess = currentProcess;
         existing.paneTitle = newPaneTitle;
         existing.workspaceId = ws.id;
         existing.panelType = tab.panelType;
         existing.agentProviderId = provider?.id;
-        existing.agentSessionId = provider?.sessionIdFromJsonlPath(refreshed.jsonlPath)
+        existing.agentSessionId = refreshed.observedIdentity ? refreshed.sessionId : provider?.sessionIdFromJsonlPath(refreshed.jsonlPath)
           ?? provider?.readSessionId(tab) ?? null;
-        existing.jsonlPath = refreshed.jsonlPath ?? existing.jsonlPath;
+        existing.jsonlPath = refreshed.observedIdentity ? refreshed.jsonlPath : refreshed.jsonlPath ?? existing.jsonlPath;
         existing.lastUserMessage = tab.lastUserMessage;
 
         if (processChanged) {
@@ -787,6 +843,7 @@ class StatusManager {
       return null;
     }
 
+    if (!expectedProvider && (entry.agentProviderId !== providerId || !meta.sessionId || entry.agentSessionId !== meta.sessionId)) return null;
     let changed = false;
 
     if (entry.agentProviderId !== providerId) {
