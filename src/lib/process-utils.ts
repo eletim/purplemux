@@ -71,3 +71,17 @@ export const getProcessStartTimeMs = async (
     return null;
   }
 };
+
+// Opaque process generation, not a session timestamp. Linux start ticks retain
+// precision lost by ps lstart; platforms without procfs use the native start time.
+export const getProcessGeneration = async (pid: number): Promise<string | null> => {
+  if (isLinux) {
+    try {
+      const stat = await fs.readFile(`/proc/${pid}/stat`, 'utf8');
+      const fields = stat.slice(stat.lastIndexOf(')') + 2).split(/\s+/);
+      return /^\d+$/.test(fields[19] ?? '') ? `linux:${fields[19]}` : null;
+    } catch { return null; }
+  }
+  const start = await getProcessStartTimeMs(pid);
+  return start === null ? null : `start:${start}`;
+};

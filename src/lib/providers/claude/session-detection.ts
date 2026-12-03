@@ -11,6 +11,8 @@ import {
   getChildPids,
   getProcessArgs,
   getProcessCwd,
+  getProcessStartTimeMs,
+  getProcessGeneration,
   isProcessRunning,
 } from '@/lib/process-utils';
 
@@ -23,13 +25,6 @@ const CLAUDE_KNOWN_PATHS = [path.join(os.homedir(), '.local', 'bin', 'claude')];
 const PID_POLL_INTERVAL = 10_000;
 const SESSION_DIR_DEBOUNCE = 200;
 const INSTALL_CHECK_INTERVAL = 60_000;
-
-interface IPidFileData {
-  pid: number;
-  sessionId: string;
-  cwd: string;
-  startedAt: number;
-}
 
 const MAX_SANITIZED_LENGTH = 200;
 
@@ -50,39 +45,29 @@ export const toClaudeProjectName = (dirPath: string): string => {
   return `${sanitized.slice(0, MAX_SANITIZED_LENGTH)}-${hash}`;
 };
 
+const isClaudeExecutable = (args: string): boolean => /^(?:\S*\/)?claude(?:\s|$)/.test(args) || /^(?:\S*\/)?node\s+\S*\/(?:claude|claude\.js)(?:\s|$)/.test(args);
 export const claudeSessionFromProcessArgs = (args: string): string | null => {
-  // Match the running executable, never a shell's command text or an unrelated argv value.
-  if (!/^(?:\S*\/)?claude(?:\s|$)/.test(args) && !/^(?:\S*\/)?node\s+\S*\/(?:claude|claude\.js)(?:\s|$)/.test(args)) return null;
+  if (!isClaudeExecutable(args)) return null;
+  const flags = [...args.matchAll(/(?:^|\s)--(?:session-id|resume)(?==|\s|$)/g)];
   const matches = [...args.matchAll(/(?:^|\s)--(?:session-id|resume)(?:=|\s+)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?=\s|$)/gi)];
-  return matches.length === 1 ? matches[0][1] : null;
+  return flags.length === 1 && matches.length === 1 ? matches[0][1] : null;
 };
 
-const getClaudeSessionFromArgs = async (
-  childPids: number[],
-): Promise<{ pid: number; sessionId: string; cwd: string | null } | null | false> => {
-  let found: { pid: number; sessionId: string; cwd: string | null } | null = null;
-  for (const pid of childPids) {
+// Only current argv identifies the session. PID files are historical hints, not
+// evidence that a reused PID still owns that session. Never delete them on read.
+const currentClaude = async (pids: number[]) => {
+  let found: {pid: number; sessionId: string; cwd: string; startedAt: number | null; generation: string; args: string} | null = null;
+  for (const pid of [...new Set(pids)]) {
+    const generation = await getProcessGeneration(pid);
+    const startedAt = await getProcessStartTimeMs(pid);
     const args = await getProcessArgs(pid);
-    if (!args) continue;
-    const sessionId = claudeSessionFromProcessArgs(args);
-    if (sessionId) {
-      const cwd = await getProcessCwd(pid);
-      if (found) return false; // Multiple current sessions are not an identity proof.
-      found = { pid, sessionId, cwd };
-    }
+    if (!args || !isClaudeExecutable(args)) continue;
+    const sessionId = claudeSessionFromProcessArgs(args), cwd = await getProcessCwd(pid);
+    if (found || generation === null || !sessionId || !cwd) return null;
+    if (await getProcessGeneration(pid) !== generation || await getProcessArgs(pid) !== args) return null;
+    found = {pid, sessionId, cwd, startedAt, generation, args};
   }
   return found;
-};
-
-const readPidFile = async (filePath: string): Promise<IPidFileData | null> => {
-  try {
-    const raw = await fs.readFile(filePath, 'utf-8');
-    const data = JSON.parse(raw);
-    if (!data.pid || !data.sessionId) return null;
-    return data as IPidFileData;
-  } catch {
-    return null;
-  }
 };
 
 const findJsonlPath = async (projectDir: string, sessionId: string): Promise<string | null> => {
@@ -140,79 +125,17 @@ export const detectActiveSession = async (panePid: number, preloadedChildPids?: 
   // PID file can belong to a grandchild of the pane. Include one extra level.
   const grandchildPids = (await Promise.all(directChildPids.map(getChildPids))).flat();
   const allPids = [...directChildPids, ...grandchildPids];
-  const childPidSet = new Set(allPids);
-
-  const fromArgs = await getClaudeSessionFromArgs([...new Set(allPids)]);
-  if (fromArgs === false) return { status: 'not-running', sessionId: null, jsonlPath: null, pid: null, startedAt: null, cwd: null };
-  if (fromArgs) {
-    const cwd = fromArgs.cwd;
-    if (cwd) {
-      const projectName = toClaudeProjectName(cwd);
-      const projectDir = path.join(PROJECTS_DIR, projectName);
-      const jsonlPath = await findJsonlPath(projectDir, fromArgs.sessionId);
-      return {
-        status: 'running',
-        sessionId: fromArgs.sessionId,
-        jsonlPath,
-        pid: fromArgs.pid,
-        startedAt: null,
-        cwd,
-      };
-    }
-  }
-
-
-  try {
-    const pidFiles = await fs.readdir(SESSIONS_DIR);
-    const jsonFiles = pidFiles.filter((f) => f.endsWith('.json'));
-
-    for (const file of jsonFiles) {
-      const data = await readPidFile(path.join(SESSIONS_DIR, file));
-      if (!data) continue;
-      if (!childPidSet.has(data.pid)) continue;
-
-      const processArgs = await getProcessArgs(data.pid);
-      if (processArgs === null) {
-        try { await fs.unlink(path.join(SESSIONS_DIR, file)); } catch {}
-        continue;
-      }
-
-      if (!processArgs.includes('claude')) {
-        try { await fs.unlink(path.join(SESSIONS_DIR, file)); } catch {}
-        continue;
-      }
-
-      const projectName = toClaudeProjectName(data.cwd);
-      const projectDir = path.join(PROJECTS_DIR, projectName);
-      let jsonlPath = await findJsonlPath(projectDir, data.sessionId);
-      let effectiveSessionId = data.sessionId;
-
-      if (!jsonlPath) {
-        const resumeMatch = processArgs.match(/--resume\s+([0-9a-f-]{36})/);
-        if (resumeMatch) {
-          const resumeSessionId = resumeMatch[1];
-          const resumeJsonlPath = await findJsonlPath(projectDir, resumeSessionId);
-          if (resumeJsonlPath) {
-            jsonlPath = resumeJsonlPath;
-            effectiveSessionId = resumeSessionId;
-          }
-        }
-      }
-
-      return {
-        status: 'running',
-        sessionId: effectiveSessionId,
-        jsonlPath,
-        pid: data.pid,
-        startedAt: data.startedAt,
-        cwd: data.cwd,
-      };
-    }
-  } catch {
-    // sessions dir doesn't exist yet
-  }
-
-  return { status: 'not-running', sessionId: null, jsonlPath: null, pid: null, startedAt: null, cwd: null };
+  const unknown: ISessionInfo = { status: 'not-running', sessionId: null, jsonlPath: null, pid: null, startedAt: null, cwd: null };
+  const current = await currentClaude(allPids);
+  if (!current) return unknown;
+  const jsonlPath = await findJsonlPath(path.join(PROJECTS_DIR, toClaudeProjectName(current.cwd)), current.sessionId);
+  // Recheck ownership and generation after file discovery; a pane PID alone is
+  // not the CLI generation. Do not publish a session observed during replacement.
+  const children = await getChildPids(panePid);
+  const descendants = [...children, ...(await Promise.all(children.map(getChildPids))).flat()];
+  const confirmed = await currentClaude(descendants);
+  if (!confirmed || confirmed.pid !== current.pid || confirmed.generation !== current.generation || confirmed.args !== current.args || confirmed.cwd !== current.cwd) return unknown;
+  return {status:'running', sessionId:current.sessionId, jsonlPath, pid:current.pid, startedAt:current.startedAt, cwd:current.cwd};
 };
 
 export const watchSessionsDir = (
