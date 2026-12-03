@@ -1,3 +1,5 @@
+import { codexTraceArgs } from '@/lib/codex-trace';
+import { getWorkspaceById } from '@/lib/workspace-store';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
@@ -207,6 +209,7 @@ export const buildCodexRuntimeArgs = async (workspaceId: string | undefined, res
   parts.push(...CODEX_DISABLE_UPDATE_ARGS);
   parts.push(...hookArgs);
   parts.push(...devInstrArgs);
+  if (workspaceId) parts.push(...codexTraceArgs((await getWorkspaceById(workspaceId))?.codexTrace));
   if (skipPerms) parts.push('--yolo');
   return parts;
 };

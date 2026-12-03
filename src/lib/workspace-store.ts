@@ -580,3 +580,14 @@ export const validateDirectory = async (directory: string): Promise<{
 
   return { valid: true, suggestedName: path.basename(directory) };
 };
+
+// Diagnostic launch configuration stays in the existing workspace, not a runtime ledger.
+export const updateWorkspaceCodexTrace = async (workspaceId: string, trace: IWorkspace['codexTrace'] | null): Promise<boolean> =>
+  withLock(async () => {
+    const data = await readWorkspacesFile();
+    const ws = data?.workspaces.find(w => w.id === workspaceId);
+    if (!data || !ws) return false;
+    if (trace) ws.codexTrace = trace; else delete ws.codexTrace;
+    await writeWorkspacesFile(data);
+    return true;
+  });
