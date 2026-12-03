@@ -87,6 +87,8 @@ export interface ILayoutData {
 }
 
 export interface IWorkspace {
+  /** Opt-in metadata-only trace export for future Codex launches; never execution evidence. */
+  codexTrace?: { port: number; expiresAt: string };
   id: string;
   name: string;
   directories: string[];

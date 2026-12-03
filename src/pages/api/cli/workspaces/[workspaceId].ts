@@ -1,13 +1,14 @@
+import { parseCodexTrace } from '@/lib/codex-trace';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { verifyCliToken } from '@/lib/cli-token';
-import { deleteWorkspaceIfEmpty, getWorkspaceById } from '@/lib/workspace-store';
+import { deleteWorkspaceIfEmpty, getWorkspaceById, updateWorkspaceCodexTrace } from '@/lib/workspace-store';
 
 const singleQueryValue = (value: string | string[] | undefined): string | undefined =>
   Array.isArray(value) ? value[0] : value;
 
 const handler = async (req: NextApiRequest, res: NextApiResponse) => {
-  if (req.method !== 'GET' && req.method !== 'DELETE') {
-    res.setHeader('Allow', 'GET, DELETE');
+  if (req.method !== 'GET' && req.method !== 'DELETE' && req.method !== 'PATCH') {
+    res.setHeader('Allow', 'GET, DELETE, PATCH');
     return res.status(405).json({ error: 'Method not allowed' });
   }
   if (!verifyCliToken(req)) {
@@ -17,6 +18,16 @@ const handler = async (req: NextApiRequest, res: NextApiResponse) => {
   const workspaceId = singleQueryValue(req.query.workspaceId);
   if (!workspaceId) {
     return res.status(400).json({ error: 'workspaceId is required' });
+  }
+
+  if (req.method === 'PATCH') {
+    try {
+      if (!req.body || Object.keys(req.body).join(',') !== 'codexTrace')
+        return res.status(400).json({ error: 'Only codexTrace is supported' });
+      const trace = req.body.codexTrace === null ? null : parseCodexTrace(req.body.codexTrace);
+      const updated = await updateWorkspaceCodexTrace(workspaceId, trace);
+      return res.status(updated ? 200 : 404).json({ updated, appliesTo: 'future-launches-only' });
+    } catch { return res.status(400).json({ error: 'Invalid finite loopback diagnostic configuration' }); }
   }
 
   if (req.method === 'GET') {
