@@ -28,7 +28,7 @@ it('real Codex initial argv through production clean shell and launcher records 
   await fs.writeFile(path.join(state.root,'.codex','config.toml'),'[projects.'+JSON.stringify(state.root)+']\ntrust_level = "trusted"\n');
   // If an rc file is read the launch fails; no reliance on nvm shell setup.
   await fs.writeFile(path.join(state.root,'.bash_profile'),'exit 91\n');
-  const contract='<ai-village-instructions version="3">Isolated fixture only.</ai-village-instructions>';
+  const contract='<ai-village-instructions version="4">Isolated fixture only.</ai-village-instructions>';
   state.prompt=path.join(state.root,'prompt');await fs.writeFile(state.prompt,contract);
   const port=(server.address() as {port:number}).port;
   state.args=['--no-alt-screen','--dangerously-bypass-approvals-and-sandbox','-c','check_for_update_on_startup=false','-c','developer_instructions='+JSON.stringify(contract),'-c','model="probe"','-c','model_provider="probe"','-c','model_providers.probe.name="probe"','-c',`model_providers.probe.base_url="http://127.0.0.1:${port}/v1"`,'-c','model_providers.probe.wire_api="responses"','-c','model_providers.probe.requires_openai_auth=false','-c','model_providers.probe.request_max_retries=0','-c','model_providers.probe.stream_max_retries=0'];
