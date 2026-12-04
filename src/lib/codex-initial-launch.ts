@@ -22,9 +22,9 @@ export interface InitialLaunch {
   owner?: {shellTabId:string;shellSessionName:string;previousOperationId?:string};
 }
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
-// Version 4 is the ordinary-work contract. Exact single-block/hash binding remains mandatory.
+// Version 5 adds coordinator reply semantics. Exact single-block/hash binding remains mandatory.
 export function verifyInitialContract(contract: string, expectedHash: string) {
-  const blocks = contract.match(/<ai-village-instructions version="[1234]">[\s\S]*?<\/ai-village-instructions>/g) ?? [];
+  const blocks = contract.match(/<ai-village-instructions version="[12345]">[\s\S]*?<\/ai-village-instructions>/g) ?? [];
   if (blocks.length !== 1 || (contract.match(/<ai-village-instructions\b/g) ?? []).length !== 1 || digest(blocks[0]) !== expectedHash)
     throw Error('Startup contract changed');
 }
