@@ -84,14 +84,14 @@ it('known contract rejection can replace its owner; unknown execution cannot',as
  }finally{ownership.present=false;await fs.rm(dir,{recursive:true,force:true});}
 });
 
-it('ordinary contract 4 preserves exact binding and rejects unknown, duplicate and altered blocks',()=>{
- for(const version of [1,2,3,4]){
+it('coordinator contract 5 preserves exact binding and rejects unknown, duplicate and altered blocks',()=>{
+ for(const version of [1,2,3,4,5]){
   const body=`<ai-village-instructions version="${version}">ordinary work</ai-village-instructions>`;
   expect(()=>verifyInitialContract('# platform context\n'+body,hash(body))).not.toThrow();
   expect(()=>verifyInitialContract(body+'\n'+body,hash(body))).toThrow();
   expect(()=>verifyInitialContract(body.replace('ordinary','changed'),hash(body))).toThrow();
  }
- const unknown='<ai-village-instructions version="5">unknown</ai-village-instructions>';
+ const unknown='<ai-village-instructions version="6">unknown</ai-village-instructions>';
  expect(()=>verifyInitialContract(unknown,hash(unknown))).toThrow();
  const valid='<ai-village-instructions version="4">ordinary</ai-village-instructions>';
  expect(()=>verifyInitialContract(valid+unknown,hash(valid))).toThrow();
