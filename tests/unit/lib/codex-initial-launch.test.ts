@@ -9,7 +9,7 @@ vi.mock('@/lib/layout-store',()=>({getLayout:vi.fn(async()=>({root:{type:'leaf',
 vi.mock('@/lib/layout-tree',()=>({collectAllTabs:(x:{tabs:unknown[]})=>x.tabs,getFirstPaneId:()=> 'pane'}));
 vi.mock('@/lib/runtime-tab-registration',()=>({registerExistingRuntimeTab:vi.fn()}));
 vi.mock('@/lib/tmux',()=>({getSessionPanePid:vi.fn(async()=>process.pid)}));
-import {type InitialLaunch,launchInitialCodex,readInitialLaunch} from '@/lib/codex-initial-launch';
+import {type InitialLaunch,verifyInitialContract,launchInitialCodex,readInitialLaunch} from '@/lib/codex-initial-launch';
 const hash=(s:string)=>createHash('sha256').update(s).digest('hex');
 const input=()=>{const operationId=randomUUID();return {operationId,workspaceId:'ws-fixture',tabId:'tab-relay-'+operationId,runId:randomUUID(),body:"literal $HOME `uname`\n--require-empty-codex 日本語",contractHash:hash('contract')};};
 async function root(){return fs.mkdtemp(path.join(os.tmpdir(),'pmux-initial-'));}
@@ -82,4 +82,17 @@ it('known contract rejection can replace its owner; unknown execution cannot',as
   const z={...input(),owner:{...owner,previousOperationId:y.operationId}},start=vi.fn(async()=>receipt(z));
   await expect(launchInitialCodex(z,{root:dir,start})).rejects.toThrow();expect(start).not.toHaveBeenCalled();
  }finally{ownership.present=false;await fs.rm(dir,{recursive:true,force:true});}
+});
+
+it('ordinary contract 4 preserves exact binding and rejects unknown, duplicate and altered blocks',()=>{
+ for(const version of [1,2,3,4]){
+  const body=`<ai-village-instructions version="${version}">ordinary work</ai-village-instructions>`;
+  expect(()=>verifyInitialContract('# platform context\n'+body,hash(body))).not.toThrow();
+  expect(()=>verifyInitialContract(body+'\n'+body,hash(body))).toThrow();
+  expect(()=>verifyInitialContract(body.replace('ordinary','changed'),hash(body))).toThrow();
+ }
+ const unknown='<ai-village-instructions version="5">unknown</ai-village-instructions>';
+ expect(()=>verifyInitialContract(unknown,hash(unknown))).toThrow();
+ const valid='<ai-village-instructions version="4">ordinary</ai-village-instructions>';
+ expect(()=>verifyInitialContract(valid+unknown,hash(valid))).toThrow();
 });
