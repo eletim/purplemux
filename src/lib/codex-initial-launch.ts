@@ -22,6 +22,12 @@ export interface InitialLaunch {
   owner?: {shellTabId:string;shellSessionName:string;previousOperationId?:string};
 }
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
+// Version 4 is the ordinary-work contract. Exact single-block/hash binding remains mandatory.
+export function verifyInitialContract(contract: string, expectedHash: string) {
+  const blocks = contract.match(/<ai-village-instructions version="[1234]">[\s\S]*?<\/ai-village-instructions>/g) ?? [];
+  if (blocks.length !== 1 || (contract.match(/<ai-village-instructions\b/g) ?? []).length !== 1 || digest(blocks[0]) !== expectedHash)
+    throw Error('Startup contract changed');
+}
 const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const base = () => path.join(os.homedir(), '.purplemux', 'initial-codex-launch');
 const key = (id: string) => { if (!/^[a-f0-9-]{36}$/.test(id)) throw Error('Invalid launch operation'); return id; };
@@ -77,8 +83,7 @@ const start = async (x: InitialLaunch, dir: string) => {
   const ws = await getWorkspaceById(x.workspaceId); if (!ws) throw Error('Workspace missing');
   stage='contract';
   const contract = await fs.readFile(getCodexPromptPath(ws.id), 'utf8');
-  const blocks = contract.match(/<ai-village-instructions version="[123]">[\s\S]*?<\/ai-village-instructions>/g) ?? [];
-  if (blocks.length !== 1 || digest(blocks[0]) !== x.contractHash) throw Error('Startup contract changed');
+  verifyInitialContract(contract, x.contractHash);
   stage='runtime-arguments';
   const args = await buildCodexRuntimeArgs(ws.id);
   // Bind the actual launch arguments, not just an earlier read of the prompt file.
