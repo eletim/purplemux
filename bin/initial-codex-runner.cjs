@@ -25,7 +25,7 @@ try {
   const child = cp.spawn(config.executable, [...config.prefix, ...config.args], { env: process.env, stdio: ['inherit', 'inherit', 'pipe'] });
   const hash = crypto.createHash('sha256'); let bytes = 0;
   child.stderr.on('data', chunk => { bytes += chunk.length; hash.update(chunk); process.stderr.write(chunk); });
-  child.on('spawn', () => write('spawned.json', { stage: 'spawned', pid: child.pid }));
+  child.on('spawn', () => write('spawned.json', { stage: 'spawned', pid: child.pid, startTicks: fs.readFileSync(`/proc/${child.pid}/stat`,'utf8').split(') ').at(-1).split(' ')[19] }));
   child.on('error', e => write('spawn-error.json', { stage: 'spawn-error', errorCode: e.code || 'UNKNOWN' }));
   child.on('close', (code, signal) => {
     write('exit.json', { stage: 'exited', exitCode: code, signal, stderr: { bytes, sha256: hash.digest('hex') } });

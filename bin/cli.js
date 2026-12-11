@@ -532,6 +532,9 @@ Commands:
   tab browser network -w WS TAB_ID         Read recent network entries, or with --request ID to fetch body
                           [--since MS] [--method M] [--url SUBSTR] [--status CODE] [--request ID]
   tab browser eval -w WS TAB_ID EXPR       Evaluate JS expression inside the tab; returns serialized value
+  project-workspace identity|get [JSON]    Read endpoint identity / durable project binding
+  project-workspace ACTION JSON            create, prepare, rename, rename-slot, fence, record-processes, release-shell, delete
+                                           See docs/project-workspaces.md; unknown receipt is never replayed
   api-guide                                Print full HTTP API reference
   help                                     Show this usage
 
@@ -553,6 +556,13 @@ const main = async () => {
       if (sub === 'delete') return cmdWorkspaceDelete(rest);
       die(`unknown workspace command: ${sub || '(none)'}. Run 'purplemux help' for usage.`);
       break;
+    case 'project-workspace': {
+      requireEnv();
+      if(sub==='identity'){const {body}=await api('GET','/api/cli/project-workspaces');return out(body);}
+      const x=JSON.parse(rest[0]||'{}');
+      if(sub==='get'){const {body}=await api('GET','/api/cli/project-workspaces?villageId='+encodeURIComponent(x.villageId)+'&projectId='+encodeURIComponent(x.projectId));return out(body);}
+      const {body}=await api('POST','/api/cli/project-workspaces',{...x,action:sub});return out(body);
+    }
     case 'workspaces':
       return cmdWorkspaces();
     case 'ext-review':

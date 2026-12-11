@@ -1,0 +1,45 @@
+import {it,expect,vi,beforeEach,afterEach} from 'vitest';
+import fs from 'fs/promises';import os from 'os';import path from 'path';import {randomUUID,createHash} from 'crypto';
+const mock=vi.hoisted(()=>({tabs:[] as any[],exists:true,creates:0,gone:false}));
+vi.mock('@/lib/workspace-runtime',()=>({createWorkspaceRuntime:async()=>{mock.creates++;mock.exists=true;mock.tabs=[{id:'tab-shell',sessionName:'shell'}];return {workspace:{id:'ws-project'},initialTab:{tabId:'tab-shell'}};}}));
+vi.mock('@/lib/workspace-store',()=>({getWorkspaceById:async()=>mock.exists?{id:'ws-project'}:null,deleteWorkspaceIfEmpty:async()=>{if(mock.tabs.length)return {status:'not-empty'};mock.exists=false;return {status:'deleted'};}}));
+vi.mock('@/lib/layout-store',()=>({getLayout:async()=>({root:{type:'pane',id:'pane',tabs:mock.tabs}}),addTabToPane:async(_w:any,_p:any,name:any)=>{const t={id:'tab-'+randomUUID(),name,sessionName:'shell'};mock.tabs.push(t);return t;}}));
+vi.mock('@/lib/layout-tree',()=>({collectAllTabs:(r:any)=>r.tabs,getFirstPaneId:()=> 'pane'}));
+vi.mock('@/lib/tab-runtime',()=>({closeTabRuntime:async()=>{throw Error('manual shell protected');}}));
+vi.mock('@/lib/tmux',()=>({getSessionPanePid:async()=>mock.gone?null:process.pid}));
+vi.mock('@/lib/codex-initial-launch',()=>({readInitialLaunch:async()=>({state:'unknown',processMatches:false}),verifyInitialContract:(c:string,h:string)=>{if(createHash('sha256').update(c).digest('hex')!==h)throw Error('hash');}}));
+import {projectCommand,projectRead} from '@/lib/project-workspace';
+let home:string;const original=os.homedir;
+beforeEach(async()=>{home=await fs.mkdtemp(path.join(os.tmpdir(),'managed-project-test-'));vi.spyOn(os,'homedir').mockReturnValue(home);mock.tabs=[];mock.creates=0;mock.gone=false;const read=fs.readFile.bind(fs);vi.spyOn(fs,'readFile').mockImplementation(((...args:any[])=>{if(mock.gone&&String(args[0]).startsWith('/proc/'))return Promise.reject(Object.assign(Error('absent'),{code:'ENOENT'}));return (read as any)(...args);}) as any);});
+afterEach(async()=>{vi.restoreAllMocks();await fs.rm(home,{recursive:true,force:true});});
+const base=()=>({villageId:randomUUID(),projectId:randomUUID(),operationId:randomUUID(),name:'isolated',cwd:os.tmpdir()});
+it('one project workspace, isolated slots and idempotent creation',async()=>{
+ const x=base();await projectCommand({...x,action:'create'});await projectCommand({...x,action:'create'});expect(mock.creates).toBe(1);
+ const contract='contract',contractHash=createHash('sha256').update(contract).digest('hex');
+ for(let i=0;i<2;i++){const slotId=randomUUID();await projectCommand({...x,action:'prepare',slotId,agentId:randomUUID(),generation:randomUUID(),provider:'codex',contract,contractHash});}
+ expect(Object.keys((await projectRead(x.villageId,x.projectId))!.slots)).toHaveLength(2);
+});
+it('fence blocks preparation and manual tabs prevent deletion',async()=>{
+ const x=base();await projectCommand({...x,action:'create'});mock.tabs.push({id:'manual',sessionName:'user'});await projectCommand({...x,action:'fence'});
+ await expect(projectCommand({...x,action:'prepare'})).rejects.toThrow('fenced');
+ await expect(projectCommand({...x,action:'delete'})).rejects.toThrow('manual');expect(mock.exists).toBe(true);
+});
+it('only observed empty project can finish deletion and repeats do not recreate',async()=>{
+ const x=base();await projectCommand({...x,action:'create'});await projectCommand({...x,action:'fence'});mock.tabs=[];mock.gone=true;
+ expect((await projectCommand({...x,action:'delete'}) as any).state).toBe('deleted');expect(mock.exists).toBe(false);
+ expect((await projectCommand({...x,action:'delete'}) as any).state).toBe('deleted');expect(mock.creates).toBe(1);
+});
+
+it('a missing tab cannot hide a recorded live shell process',async()=>{
+ const x=base();await projectCommand({...x,action:'create'});await projectCommand({...x,action:'fence'});mock.tabs=[];
+ await expect(projectCommand({...x,action:'delete'})).rejects.toThrow('Orphaned');expect(mock.exists).toBe(true);
+});
+it('missing workspace without a deletion intent stays unresolved',async()=>{
+ const x=base();await projectCommand({...x,action:'create'});await projectCommand({...x,action:'fence'});mock.exists=false;
+ await expect(projectCommand({...x,action:'delete'})).rejects.toThrow('without deletion intent');
+});
+
+it('independent requests queue on the same project without a duplicate create',async()=>{
+ const x=base();const values=await Promise.all([projectCommand({...x,action:'create'}),projectCommand({...x,action:'create'})]);
+ expect(values[0]).toEqual(values[1]);expect(mock.creates).toBe(1);
+});

@@ -1,3 +1,4 @@
+import {assertProjectWritable} from '@/lib/project-workspace-store';
 import fs from 'fs/promises';
 import path from 'path';
 import os from 'os';
@@ -406,6 +407,7 @@ export const getLayout = async (wsId: string, defaultCwd?: string): Promise<ILay
 
 export const createPane = async (wsId: string, cwd?: string): Promise<{ paneId: string; tab: ITab }> =>
   withLock(async () => {
+    await assertProjectWritable(wsId);
     const { getWorkspaceById } = await import('@/lib/workspace-store');
     if (!(await getWorkspaceById(wsId))) {
       throw new Error('Workspace not found');
@@ -436,6 +438,7 @@ export const deletePane = async (
 
 export const addTabToPane = async (wsId: string, paneId: string, name?: string, cwd?: string, panelType?: string, initial?: { tabId: string; command: string }): Promise<ITab | null> =>
   withLock(async () => {
+    await assertProjectWritable(wsId);
     const filePath = resolveLayoutFile(wsId);
     const layout = await readLayoutFile(filePath);
     if (!layout) return null;
@@ -542,6 +545,7 @@ export const renameTabInPane = async (wsId: string, paneId: string, tabId: strin
 
 export const restartTabSession = async (wsId: string, paneId: string, tabId: string, command?: string): Promise<boolean> =>
   withLock(async () => {
+    await assertProjectWritable(wsId);
     const filePath = resolveLayoutFile(wsId);
     const layout = await readLayoutFile(filePath);
     if (!layout) return false;
