@@ -6,6 +6,8 @@ import type { ILayoutData, IPaneNode, ITab } from '@/types/terminal';
 const mocks = vi.hoisted(() => ({
   home: `/tmp/purplemux-layout-tab-close-${process.pid}`,
   killSession: vi.fn(),
+  createSession: vi.fn(),
+  sessions: vi.fn(async()=>[] as string[]),
   broadcastSync: vi.fn(),
 }));
 
@@ -20,10 +22,14 @@ vi.mock('os', async (importOriginal) => {
 vi.mock('@/lib/tmux', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/tmux')>(),
   killSession: mocks.killSession,
+  createSession: mocks.createSession,
+  listSessionsForSafetyCheck: mocks.sessions,
 }));
 vi.mock('@/lib/sync-server', () => ({ broadcastSync: mocks.broadcastSync }));
 
+import {writeManaged,bindingFile} from '@/lib/project-workspace-store';
 import {
+  crossCheckLayout,
   clearLayoutCache,
   closePaneInLayout,
   readLayoutFile,
@@ -230,4 +236,19 @@ describe('removeTabFromPane close semantics', () => {
     expect(reconcileWorkspaceTabs).not.toHaveBeenCalled();
     expect(removeStatus).not.toHaveBeenCalled();
   });
+});
+
+it('managed layout reconciliation neither resurrects a missing generation nor adopts orphan sessions',async()=>{
+ const ws='ws-managed-reconcile';await writeManaged(bindingFile('village:project'),{key:'village:project',workspaceId:ws,state:'deleting',slots:{}});
+ const layout:ILayoutData={root:pane('pane-1',['tab-a']),activePaneId:'pane-1',updatedAt:'2026-12-11'};
+ const before=JSON.stringify(layout);mocks.createSession.mockClear();
+ expect(await crossCheckLayout(layout,['unknown-session'],ws,'/tmp')).toBe(false);
+ expect(JSON.stringify(layout)).toBe(before);expect(mocks.createSession).not.toHaveBeenCalled();
+});
+it('absence reconciliation removes only metadata and refuses an existing replacement session',async()=>{
+ const ws='ws-prune';await writeLayout(ws,{root:pane('pane-1',['tab-a']),activePaneId:'pane-1',updatedAt:'2026-12-11'});
+ mocks.killSession.mockClear();mocks.sessions.mockResolvedValue(['session-tab-a']);
+ await expect(removeTabFromPane(ws,'pane-1','tab-a',null,{sessionName:'session-tab-a'})).rejects.toThrow('still exists');
+ mocks.sessions.mockResolvedValue([]);
+ expect(await removeTabFromPane(ws,'pane-1','tab-a',null,{sessionName:'session-tab-a'})).toBe(true);expect(mocks.killSession).not.toHaveBeenCalled();
 });

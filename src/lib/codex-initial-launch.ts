@@ -1,3 +1,4 @@
+import {bindingForWorkspace,managedLock,bindingFile,writeManaged,type Slot} from '@/lib/project-workspace-store';
 // A single fresh TUI launch, never a composer write or a retry of an unknown launch.
 import fs from 'fs/promises';
 import path from 'path';
@@ -19,6 +20,7 @@ import { getSessionPanePid } from '@/lib/tmux';
 export interface InitialLaunch {
   operationId: string; workspaceId: string; tabId: string; runId: string;
   body: string; contractHash: string;
+  projectSlot?: string;
   owner?: {shellTabId:string;shellSessionName:string;previousOperationId?:string};
 }
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -58,7 +60,11 @@ export async function readInitialLaunch(operationId: string, root = base()) {
     catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
   }
   const rejected = !receipt && !stages['runtime-intent'] && !stages['spawn-intent'] && (!!stages.rejected || (stages.preflight as {ok?:boolean})?.ok === false);
-  return { state: rejected ? 'failed-before-launch' : receipt ? 'started' : 'unknown', ...intent, receipt, processMatches, stages };
+  const spawned=stages.spawned as {pid?:number;startTicks?:string}|undefined;
+  const identities=[...(receipt?[receipt]:[]),...(spawned?.pid?[spawned]:[])];
+  let processAbsent=rejected||!!receipt&&identities.length>0;
+  for(const i of identities){try{const st=await fs.readFile(`/proc/${i.pid}/stat`,'utf8');if(!i.startTicks||st.slice(st.lastIndexOf(')')+2).split(' ')[19]===i.startTicks)processAbsent=false;}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')processAbsent=false;}}
+  return { processAbsent, state: rejected ? 'failed-before-launch' : receipt ? 'started' : 'unknown', ...intent, receipt, processMatches, stages };
 }
 async function executablePlan() {
   // Use the server's executable directory and captured startup PATH, not shell rc files.
@@ -82,10 +88,13 @@ const start = async (x: InitialLaunch, dir: string) => {
   stage='workspace';
   const ws = await getWorkspaceById(x.workspaceId); if (!ws) throw Error('Workspace missing');
   stage='contract';
-  const contract = await fs.readFile(getCodexPromptPath(ws.id), 'utf8');
+  const managed = x.projectSlot ? (await bindingForWorkspace(ws.id))?.slots[x.projectSlot] : null;
+  if(x.projectSlot && !managed)throw Error('Managed slot missing');
+  const contract = managed?.contract ?? await fs.readFile(getCodexPromptPath(ws.id), 'utf8');
   verifyInitialContract(contract, x.contractHash);
   stage='runtime-arguments';
-  const args = await buildCodexRuntimeArgs(ws.id);
+  const args = await buildCodexRuntimeArgs(managed ? undefined : ws.id);
+  if(managed)args.push('-c', `developer_instructions=${JSON.stringify(contract)}`);
   // Bind the actual launch arguments, not just an earlier read of the prompt file.
   const index = args.findIndex(v => v.startsWith('developer_instructions='));
   if (index < 0 || args[index] !== `developer_instructions=${JSON.stringify(contract)}`) throw Error('Startup arguments changed');
@@ -106,7 +115,7 @@ const start = async (x: InitialLaunch, dir: string) => {
   // After this durable boundary any exception is uncertain, never prelaunch rejection.
   runtimeMayExist=true;
   await durable(path.join(dir,'runtime-intent.json'),{stage:'runtime-create'});
-  const tab = await addTabToPane(ws.id, paneId, 'Village input', ws.directories[0], 'codex-cli', { tabId: x.tabId, command });
+  const tab = await addTabToPane(ws.id, paneId, managed?.name ?? 'Village input', managed?.cwd ?? ws.directories[0], 'codex-cli', { tabId: x.tabId, command });
   if (!tab) throw Error('Pane missing');
   await registerExistingRuntimeTab(ws.id, tab.id);
   const pid = await getSessionPanePid(tab.sessionName); if (!pid) throw Error('Initial process not observed');
@@ -122,6 +131,8 @@ const start = async (x: InitialLaunch, dir: string) => {
 // One launch owner per dedicated workspace. A lost lock is an unresolved intent,
 // never a timeout lease. Existing operations remain query-only after a crash.
 async function withInitialOwner<T>(x:InitialLaunch,root:string,start:()=>Promise<T>):Promise<T>{
+ if(x.projectSlot)return withProjectSlot(x,start);
+ if(x.owner&&await bindingForWorkspace(x.workspaceId))throw Error('Managed workspace requires a reserved slot');
  if(!x.owner)return start(); // Only the explicit isolated start adapter may omit ownership.
  if(!await getWorkspaceById(x.workspaceId))throw Error('Workspace missing');
  const slot=path.join(root,'workspaces',digest(x.workspaceId));await fs.mkdir(slot,{recursive:true,mode:0o700});
@@ -156,7 +167,7 @@ async function withInitialOwner<T>(x:InitialLaunch,root:string,start:()=>Promise
  }finally{await lock.close();await fs.unlink(path.join(slot,'lock'));}
 }
 export async function launchInitialCodex(x: InitialLaunch, options: { root?: string; start?: (x: InitialLaunch) => Promise<{workspaceId:string;tabId:string;sessionName:string;pid:number;startTicks:string}> } = {}) {
-  if (!x || Object.keys(x).filter(k=>k!=='owner').sort().join(',') !== 'body,contractHash,operationId,runId,tabId,workspaceId'
+  if (!x || Object.keys(x).filter(k=>!['owner','projectSlot'].includes(k)).sort().join(',') !== 'body,contractHash,operationId,runId,tabId,workspaceId'
     || !/^ws-[\w-]+$/.test(x.workspaceId) || x.tabId !== 'tab-relay-' + key(x.operationId)
     || !/^[a-f0-9-]{36}$/.test(x.runId) || !/^[a-f0-9]{64}$/.test(x.contractHash)
     || typeof x.body !== 'string' || !x.body.trim() || Buffer.byteLength(x.body) > 64000) throw Error('Invalid initial launch binding');
@@ -164,11 +175,12 @@ export async function launchInitialCodex(x: InitialLaunch, options: { root?: str
   if(x.owner?.previousOperationId)key(x.owner.previousOperationId);
   const root = options.root ?? base(), dir = path.join(root, key(x.operationId));
   await fs.mkdir(root, { recursive: true, mode: 0o700 });
-  const intent = { operationId: x.operationId, workspaceId: x.workspaceId, tabId: x.tabId, runId: x.runId, bodyHash: digest(x.body), contractHash: x.contractHash,...(x.owner?{owner:x.owner}:{}) };
+  const intent = { operationId: x.operationId, workspaceId: x.workspaceId, tabId: x.tabId, runId: x.runId, bodyHash: digest(x.body), contractHash: x.contractHash,...(x.owner?{owner:x.owner}:{}),...(x.projectSlot?{projectSlot:x.projectSlot}:{}) };
   try { await fs.mkdir(dir, { mode: 0o700 }); }
   catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
     const existing = await readInitialLaunch(x.operationId, root);
+    if(existing.state!=='unknown'||'bodyHash' in existing){for(const k of ['owner','projectSlot'] as const)if(JSON.stringify(existing[k])!==JSON.stringify(intent[k]))throw Error('Initial launch operation reused');}
     for (const [k, v] of Object.entries(intent)) if (k in existing && JSON.stringify(existing[k as keyof typeof existing]) !== JSON.stringify(v)) throw Error('Initial launch operation reused');
     return existing; // Including incomplete intent: never execute it again.
   }
@@ -186,4 +198,16 @@ export async function launchInitialCodex(x: InitialLaunch, options: { root?: str
     throw Error('Initial launch failed; inspect launch stages without retry');
   }
   return readInitialLaunch(x.operationId, root);
+}
+
+async function withProjectSlot<T>(x:InitialLaunch,start:()=>Promise<T>):Promise<T>{
+ const initial=await bindingForWorkspace(x.workspaceId);if(!initial)throw Error('Unowned project workspace');
+ return managedLock(initial.key,async()=>{
+  const b=await bindingForWorkspace(x.workspaceId);const s:Slot|undefined=b?.slots[x.projectSlot!];
+  if(!b||b.state!=='ready'||!s||s.state!=='ready'||s.contractHash!==x.contractHash||!x.owner||s.shell?.tabId!==x.owner.shellTabId||s.shell?.sessionName!==x.owner.shellSessionName||s.launchId)throw Error('Project slot unavailable');
+  const tabs=collectAllTabs((await getLayout(x.workspaceId)).root);const shell=tabs.find(t=>t.id===s.shell!.tabId);
+  if(!shell||shell.sessionName!==s.shell!.sessionName||shell.agentState?.sessionId)throw Error('Slot shell changed');
+  s.launchId=x.operationId;await writeManaged(bindingFile(b.key),b);
+  return start();
+ });
 }

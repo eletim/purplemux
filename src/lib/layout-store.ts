@@ -1,3 +1,4 @@
+import {assertProjectWritable,bindingForWorkspace} from '@/lib/project-workspace-store';
 import fs from 'fs/promises';
 import path from 'path';
 import os from 'os';
@@ -279,6 +280,8 @@ export const crossCheckLayout = async (
   wsId: string,
   defaultCwd?: string,
 ): Promise<boolean> => {
+  // Managed generations never resurrect missing sessions or adopt orphan tmux resources.
+  if(await bindingForWorkspace(wsId))return false;
   let changed = false;
   const tmuxSet = new Set(tmuxSessions);
   const panes = collectPanes(layout.root);
@@ -406,6 +409,7 @@ export const getLayout = async (wsId: string, defaultCwd?: string): Promise<ILay
 
 export const createPane = async (wsId: string, cwd?: string): Promise<{ paneId: string; tab: ITab }> =>
   withLock(async () => {
+    await assertProjectWritable(wsId);
     const { getWorkspaceById } = await import('@/lib/workspace-store');
     if (!(await getWorkspaceById(wsId))) {
       throw new Error('Workspace not found');
@@ -436,6 +440,7 @@ export const deletePane = async (
 
 export const addTabToPane = async (wsId: string, paneId: string, name?: string, cwd?: string, panelType?: string, initial?: { tabId: string; command: string }): Promise<ITab | null> =>
   withLock(async () => {
+    await assertProjectWritable(wsId);
     const filePath = resolveLayoutFile(wsId);
     const layout = await readLayoutFile(filePath);
     if (!layout) return null;
@@ -482,6 +487,7 @@ export const removeTabFromPane = async (
   paneId: string,
   tabId: string,
   restoreActiveTabId?: string | null,
+  absentOnly?: {sessionName:string},
 ): Promise<boolean> =>
   withLock(async () => {
     const filePath = resolveLayoutFile(wsId);
@@ -494,7 +500,10 @@ export const removeTabFromPane = async (
     const tab = pane.tabs.find((t) => t.id === tabId);
     if (!tab) return false;
 
-    if (tab.panelType !== 'web-browser') {
+    if(absentOnly){
+      if(tab.sessionName!==absentOnly.sessionName)throw Error('Tab session identity changed');
+      if((await listSessionsForSafetyCheck()).includes(tab.sessionName))throw Error('Native session still exists');
+    }else if (tab.panelType !== 'web-browser') {
       await killSession(tab.sessionName);
     }
 
@@ -542,6 +551,7 @@ export const renameTabInPane = async (wsId: string, paneId: string, tabId: strin
 
 export const restartTabSession = async (wsId: string, paneId: string, tabId: string, command?: string): Promise<boolean> =>
   withLock(async () => {
+    if(await bindingForWorkspace(wsId))throw Error('Managed generations must be exchanged through the Project');
     const filePath = resolveLayoutFile(wsId);
     const layout = await readLayoutFile(filePath);
     if (!layout) return false;
@@ -592,7 +602,9 @@ export const ensureRegisteredTabSession = async (
       ? collectAllTabs(layout.root).some((tab) => tab.id === tabId && tab.sessionName === sessionName)
       : false;
     if (!registered) return 'missing';
+    const managed=await bindingForWorkspace(wsId);if(managed&&managed.state!=='ready')return 'missing';
     if (await hasSession(sessionName)) return 'existing';
+    if(managed)return 'missing';
 
     await createSession(sessionName, 80, 24);
     return 'created';
@@ -818,6 +830,7 @@ export const splitPaneInLayout = async (
   panelType?: string,
 ): Promise<ILayoutData | null> =>
   withLock(async () => {
+    await assertProjectWritable(wsId);
     const filePath = resolveLayoutFile(wsId);
     const layout = await readLayoutFile(filePath);
     if (!layout) return null;
