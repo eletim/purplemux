@@ -200,8 +200,12 @@ class StatusManager {
     }
 
     if (provider && entry.jsonlPath) {
-      const { idle, stale, lastAssistantSnippet } = await provider.readRuntimeSnapshot(entry.jsonlPath);
-      if (idle && !stale && lastAssistantSnippet) {
+      const { idle, stale, lastAssistantSnippet, terminalIdle } = await provider.readRuntimeSnapshot(entry.jsonlPath);
+      // A completed Codex turn can have no display snippet in the JSONL tail.
+      // Require a native terminal boundary, not text or a time-based idle guess.
+      const confirmedIdle = provider.id === CODEX_PROVIDER_ID ? terminalIdle === true : !!lastAssistantSnippet;
+      if (this.tabs.get(tabId) !== entry || entry.cliState !== 'unknown') return;
+      if (idle && !stale && confirmedIdle) {
         this.applyCliState(tabId, entry, 'ready-for-review', { silent: true });
         this.persistToLayout(entry);
         this.broadcastUpdate(tabId, entry);
@@ -1244,6 +1248,8 @@ class StatusManager {
         changed = true;
       }
     }
+
+    if (entry.cliState === 'unknown') await this.resolveUnknown(tabId);
 
     if (changed) {
       this.broadcastUpdate(tabId, entry);

@@ -11,6 +11,7 @@ const MAX_JSONL_CACHE = 256;
 
 interface ICodexRuntimeCacheEntry extends IAgentRuntimeSnapshot {
   mtimeMs: number;
+  size: number;
   needsStaleRecheck: boolean;
 }
 
@@ -114,6 +115,7 @@ const scanCodexLines = (lines: string[], elapsed: number): IAgentRuntimeSnapshot
     staleMs: 0,
   };
   const completedCalls = new Set<string>();
+  let latestBoundaryTerminal: boolean | undefined;
 
   for (let i = lines.length - 1; i >= 0; i--) {
     const parsed = tryParseJson(lines[i]);
@@ -127,6 +129,11 @@ const scanCodexLines = (lines: string[], elapsed: number): IAgentRuntimeSnapshot
 
     if (item.type === 'event_msg') {
       const eventType = safeString(payload.type);
+      // Reverse scan: an older completion must not override newer work.
+      if (latestBoundaryTerminal === undefined) {
+        if (isCompletionEvent(eventType) || isInterruptEvent(eventType)) latestBoundaryTerminal = true;
+        else if (['user_message', 'task_started', 'TurnStarted', 'agent_message', 'exec_command_begin', 'ExecCommandBegin'].includes(eventType)) latestBoundaryTerminal = false;
+      }
       if (isCompletionEvent(eventType)) {
         state.terminalIdle = true;
         state.needsStaleRecheck = false;
@@ -179,6 +186,9 @@ const scanCodexLines = (lines: string[], elapsed: number): IAgentRuntimeSnapshot
 
     if (item.type === 'response_item') {
       const responseType = safeString(payload.type);
+      if (latestBoundaryTerminal === undefined && ['function_call', 'custom_tool_call', 'web_search_call', 'message'].includes(responseType)) {
+        latestBoundaryTerminal = false;
+      }
       const callId = safeString(payload.call_id);
       if ((responseType === 'function_call_output' || responseType === 'custom_tool_call_output') && callId) {
         completedCalls.add(callId);
@@ -207,6 +217,7 @@ const scanCodexLines = (lines: string[], elapsed: number): IAgentRuntimeSnapshot
   const stale = !state.terminalIdle && state.needsStaleRecheck;
   const idle = state.terminalIdle || (state.needsStaleRecheck && elapsed > state.staleMs);
   return {
+    terminalIdle: latestBoundaryTerminal === true && lines.every(line => tryParseJson(line) !== null),
     idle,
     stale,
     lastAssistantSnippet: state.lastAssistantSnippet,
@@ -242,7 +253,7 @@ export const readCodexRuntimeSnapshot = async (
     if (stat.size === 0) return { ...emptySnapshot(), idle: true };
 
     const cached = cache.get(jsonlPath);
-    if (!options.force && cached && cached.mtimeMs === stat.mtimeMs) {
+    if (!options.force && cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
       cache.delete(jsonlPath);
       cache.set(jsonlPath, cached);
       if (!cached.needsStaleRecheck) return cached;
@@ -255,7 +266,7 @@ export const readCodexRuntimeSnapshot = async (
     if (cache.size >= MAX_JSONL_CACHE) {
       cache.delete(cache.keys().next().value!);
     }
-    cache.set(jsonlPath, { ...snapshot, mtimeMs: stat.mtimeMs });
+    cache.set(jsonlPath, { ...snapshot, mtimeMs: stat.mtimeMs, size: stat.size });
     const { needsStaleRecheck: _needsStaleRecheck, ...publicSnapshot } = snapshot;
     return publicSnapshot;
   } catch {
