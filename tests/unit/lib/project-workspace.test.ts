@@ -43,3 +43,13 @@ it('independent requests queue on the same project without a duplicate create',a
  const x=base();const values=await Promise.all([projectCommand({...x,action:'create'}),projectCommand({...x,action:'create'})]);
  expect(values[0]).toEqual(values[1]);expect(mock.creates).toBe(1);
 });
+
+it('Claude profiles are generation-bound and cannot be changed by replay',async()=>{
+ const x=base();await projectCommand({...x,action:'create'});
+ const contract='claude contract',contractHash=createHash('sha256').update(contract).digest('hex');
+ const request={...x,action:'prepare',slotId:randomUUID(),agentId:randomUUID(),generation:randomUUID(),provider:'claude',contract,contractHash,launchProfile:{version:1,provider:'claude',model:'claude-sonnet-4-6',effort:'high'}};
+ const result:any=await projectCommand(request);expect(result.provider).toBe('claude');expect(result.launchProfile).toEqual(request.launchProfile);
+ expect(await projectCommand(request)).toEqual(result);
+ await expect(projectCommand({...request,launchProfile:{...request.launchProfile,effort:'low'}})).rejects.toThrow('identity reused');
+ await expect(projectCommand({...request,provider:'codex'})).rejects.toThrow('mismatch');
+});

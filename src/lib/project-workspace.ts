@@ -1,3 +1,4 @@
+import {parseLaunchProfile} from '@/lib/launch-profile';
 import path from 'path';
 import fs from 'fs/promises';
 import {createWorkspaceRuntime} from '@/lib/workspace-runtime';
@@ -40,13 +41,15 @@ export async function projectCommand(x:Record<string,unknown>){
   if(b.state!=='ready')throw Error('Project fenced');
   const slotId=id(x.slotId),agentId=id(x.agentId),generation=id(x.generation),name=text(x.name),cwd=String(x.cwd),contract=String(x.contract),contractHash=String(x.contractHash);
   if(!path.isAbsolute(cwd)||!(await fs.stat(cwd)).isDirectory())throw Error('Invalid slot cwd');verifyInitialContract(contract,contractHash);
-  if(x.provider!=='codex')throw Error('Managed provider unsupported');
-  const old=b.slots[slotId];if(old){if(old.agentId!==agentId||old.generation!==generation||old.contract!==contract||old.cwd!==cwd)throw Error('Slot identity reused');return old;}
+  if(x.provider!=='codex'&&x.provider!=='claude')throw Error('Managed provider unsupported');
+  const provider=x.provider; const launchProfile=x.launchProfile===undefined?undefined:parseLaunchProfile(x.launchProfile);
+  if(launchProfile&&provider!=='claude')throw Error('Profile provider mismatch');
+  const old=b.slots[slotId];if(old){if(old.agentId!==agentId||old.generation!==generation||old.contract!==contract||old.cwd!==cwd||(old.provider??'codex')!==provider||JSON.stringify(old.launchProfile)!==JSON.stringify(launchProfile))throw Error('Slot identity reused');return old;}
   for(const s of Object.values(b.slots).filter(s=>s.agentId===agentId)){
    if(s.launchId){const r=await readInitialLaunch(s.launchId);if(r.state==='unknown'||r.processMatches||!r.processAbsent)throw Error('Previous generation unresolved or alive');}
    if(collectAllTabs((await getLayout(b.workspaceId)).root).some(t=>t.id===s.shell?.tabId||t.id==='tab-relay-'+s.launchId))throw Error('Previous generation resources remain');
   }
-  const s:Slot={id:slotId,agentId,generation,name,cwd,contract,contractHash,state:'preparing'};b.slots[slotId]=s;await writeManaged(file,b);
+  const s:Slot={provider,...(launchProfile?{launchProfile}:{}),id:slotId,agentId,generation,name,cwd,contract,contractHash,state:'preparing'};b.slots[slotId]=s;await writeManaged(file,b);
   try{const layout=await getLayout(b.workspaceId);const tab=await addTabToPane(b.workspaceId,getFirstPaneId(layout.root),name+' · 起動用端末',cwd,'terminal');if(!tab)throw Error('Shell not created');s.shell={tabId:tab.id,sessionName:tab.sessionName,...await shellIdentity(tab.sessionName)};s.state='ready';await writeManaged(file,b);}catch(e){s.state='unknown';b.error=String(e);await writeManaged(file,b);}return s;
  }
  if(x.action==='rename'){if(b.state!=='ready')throw Error('Project fenced');const name=text(x.name);await renameWorkspace(b.workspaceId,name);b.name=name;await writeManaged(file,b);return b;}
