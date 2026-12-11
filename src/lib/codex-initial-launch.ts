@@ -15,7 +15,10 @@ import { collectAllTabs, getFirstPaneId } from '@/lib/layout-tree';
 import { buildCodexRuntimeArgs } from '@/lib/providers/codex';
 import { getCodexPromptPath } from '@/lib/providers/codex/prompt';
 import { registerExistingRuntimeTab } from '@/lib/runtime-tab-registration';
-import { getSessionPanePid } from '@/lib/tmux';
+import {HOOK_SETTINGS_PATH} from '@/lib/hook-settings';
+import {getDangerouslySkipPermissions} from '@/lib/config-store';
+import {prepareLaunchProfile,markLaunchApplied,checkLaunchProfileSupport} from '@/lib/launch-profile';
+import {getSessionPanePid,workspaceSessionName} from '@/lib/tmux';
 
 export interface InitialLaunch {
   operationId: string; workspaceId: string; tabId: string; runId: string;
@@ -66,20 +69,20 @@ export async function readInitialLaunch(operationId: string, root = base()) {
   for(const i of identities){try{const st=await fs.readFile(`/proc/${i.pid}/stat`,'utf8');if(!i.startTicks||st.slice(st.lastIndexOf(')')+2).split(' ')[19]===i.startTicks)processAbsent=false;}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')processAbsent=false;}}
   return { processAbsent, state: rejected ? 'failed-before-launch' : receipt ? 'started' : 'unknown', ...intent, receipt, processMatches, stages };
 }
-async function executablePlan() {
+async function executablePlan(provider='codex') {
   // Use the server's executable directory and captured startup PATH, not shell rc files.
   const node = await fs.realpath(process.execPath);
   const dirs = [...new Set([path.dirname(process.execPath), ...(PRISTINE_ENV.PATH || '').split(path.delimiter)])].filter(path.isAbsolute);
   for (const dir of dirs) {
-    const candidate = path.join(dir, 'codex');
+    const candidate = path.join(dir, provider);
     try { await fs.access(candidate, fs.constants.X_OK); } catch { continue; }
     const codex = await fs.realpath(candidate), header = (await fs.readFile(codex)).subarray(0,256).toString();
     if (header.startsWith('#!') && /^#!\s*\/usr\/bin\/env\s+node(?:\r?\n|$)/.test(header))
       return {executable:node,prefix:[codex],path:[path.dirname(node),dir,'/usr/bin','/bin'].join(':')};
     if (header.startsWith('\x7fELF')) return {executable:codex,prefix:[] as string[],path:[path.dirname(node),dir,'/usr/bin','/bin'].join(':')};
-    throw Error('Unsupported Codex executable interpreter');
+    throw Error('Unsupported provider executable interpreter');
   }
-  throw Error('Codex executable not found in server startup PATH');
+  throw Error('Provider executable not found in server startup PATH');
 }
 const start = async (x: InitialLaunch, dir: string) => {
   let stage='platform',runtimeMayExist=false;
@@ -93,21 +96,27 @@ const start = async (x: InitialLaunch, dir: string) => {
   const contract = managed?.contract ?? await fs.readFile(getCodexPromptPath(ws.id), 'utf8');
   verifyInitialContract(contract, x.contractHash);
   stage='runtime-arguments';
-  const args = await buildCodexRuntimeArgs(managed ? undefined : ws.id);
-  if(managed)args.push('-c', `developer_instructions=${JSON.stringify(contract)}`);
-  // Bind the actual launch arguments, not just an earlier read of the prompt file.
-  const index = args.findIndex(v => v.startsWith('developer_instructions='));
-  if (index < 0 || args[index] !== `developer_instructions=${JSON.stringify(contract)}`) throw Error('Startup arguments changed');
+  const provider=managed?.provider??'codex';
   const paneId = getFirstPaneId((await getLayout(ws.id)).root);
+  let args:string[],prepared:Awaited<ReturnType<typeof prepareLaunchProfile>>|undefined;
+  if(provider==='claude'){
+    if(!managed)throw Error('Claude initial launch requires managed slot');
+    ({args,prepared}=await prepareManagedClaudeLaunch(managed,{workspaceId:ws.id,tabId:x.tabId,sessionName:workspaceSessionName(ws.id,paneId,x.tabId)},dir,x.operationId));
+  }else{
+    args=await buildCodexRuntimeArgs(managed ? undefined : ws.id);
+    if(managed)args.push('-c', `developer_instructions=${JSON.stringify(contract)}`);
+    const index=args.findIndex(v=>v.startsWith('developer_instructions='));
+    if(index<0||args[index]!==`developer_instructions=${JSON.stringify(contract)}`)throw Error('Startup arguments changed');
+  }
   stage='executable';
   let plan;
-  try { plan = await executablePlan(); }
+  try { plan = await executablePlan(provider); }
   catch { await durable(path.join(dir,'preflight.json'),{stage:'resolve',ok:false,errorCode:'EXECUTABLE_UNRESOLVED'}); throw Error('Initial executable resolution failed'); }
   stage='runner';
   const runner = path.join(process.env.__PMUX_APP_DIR || process.cwd(),'bin','initial-codex-runner.cjs');
   await fs.access(runner, fs.constants.R_OK);
   await durable(path.join(dir,'launch.json'), {executable:plan.executable,prefix:plan.prefix,args:[...args,'--',x.body]});
-  const invoke = (mode: string) => `export PATH=${quote(plan.path)}; exec ${quote(process.execPath)} ${quote(runner)} ${quote(mode)} ${quote(dir)}`;
+  const invoke = (mode: string) => `export PATH=${quote(plan.path)}; ${provider==='claude'?'export DISABLE_AUTOUPDATER=1; ':''}exec ${quote(process.execPath)} ${quote(runner)} ${quote(mode)} ${quote(dir)}`;
   stage='preflight';
   try { await execFile('/bin/sh',['-c',buildInitialShellLaunchCommand(invoke('probe'))],{timeout:8000,maxBuffer:65536}); }
   catch { throw Error('Initial executable preflight failed; inspect launch stages'); }
@@ -115,8 +124,9 @@ const start = async (x: InitialLaunch, dir: string) => {
   // After this durable boundary any exception is uncertain, never prelaunch rejection.
   runtimeMayExist=true;
   await durable(path.join(dir,'runtime-intent.json'),{stage:'runtime-create'});
-  const tab = await addTabToPane(ws.id, paneId, managed?.name ?? 'Village input', managed?.cwd ?? ws.directories[0], 'codex-cli', { tabId: x.tabId, command });
+  const tab = await addTabToPane(ws.id, paneId, managed?.name ?? 'Village input', managed?.cwd ?? ws.directories[0], provider==='claude'?'claude-code':'codex-cli', { tabId: x.tabId, command });
   if (!tab) throw Error('Pane missing');
+  if(prepared)await markLaunchApplied(prepared.receipt);
   await registerExistingRuntimeTab(ws.id, tab.id);
   const pid = await getSessionPanePid(tab.sessionName); if (!pid) throw Error('Initial process not observed');
   // Linux scope is explicit. A missing identity never becomes a successful receipt.
@@ -210,4 +220,19 @@ async function withProjectSlot<T>(x:InitialLaunch,start:()=>Promise<T>):Promise<
   s.launchId=x.operationId;await writeManaged(bindingFile(b.key),b);
   return start();
  });
+}
+
+// Shared by the real launch and regression tests; produces argv, never shell interpolation.
+export async function prepareManagedClaudeLaunch(managed:Slot,identity:{workspaceId:string;tabId:string;sessionName:string},dir:string,operationId:string){
+  let prepared:Awaited<ReturnType<typeof prepareLaunchProfile>>|undefined;
+  if(managed.launchProfile){
+    await checkLaunchProfileSupport();
+    prepared=await prepareLaunchProfile(managed.launchProfile,identity);
+  }
+  const promptPath=path.join(dir,'contract.txt');
+  const h=await fs.open(promptPath,'wx',0o600);try{await h.writeFile(managed.contract);await h.sync();}finally{await h.close();}
+  const args=['--settings',prepared?.settingsPath??HOOK_SETTINGS_PATH,'--session-id',prepared?.receipt.sessionId??operationId,'--append-system-prompt-file',promptPath];
+  if(prepared)args.push('--model',prepared.receipt.profile.model,'--effort',prepared.receipt.profile.effort);
+  if(await getDangerouslySkipPermissions())args.push('--dangerously-skip-permissions');
+  return {args,prepared};
 }
