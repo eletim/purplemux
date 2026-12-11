@@ -19,7 +19,7 @@ async function fixture(){
 test('concurrent different slots launch once each; a second operation for the same generation cannot launch',async()=>{
  const f=await fixture(),a=f.request('a'),b=f.request('b'),started:string[]=[];
  const start=async(x:InitialLaunch)=>{started.push(x.projectSlot!);await new Promise(r=>setTimeout(r,10));return {workspaceId:x.workspaceId,tabId:x.tabId,sessionName:'native-'+x.projectSlot,pid:99999999,startTicks:'1'};};
- await Promise.all([launchInitialCodex(a,{root:f.root,start}),launchInitialCodex(b,{root:f.root,start})]);expect(started).toEqual(['a','b']);
+ await Promise.all([launchInitialCodex(a,{root:f.root,start}),launchInitialCodex(b,{root:f.root,start})]);expect([...started].sort()).toEqual(['a','b']);
  await launchInitialCodex(a,{root:f.root,start});expect(started).toHaveLength(2);
  await expect(launchInitialCodex(f.request('a'),{root:f.root,start})).rejects.toThrow('without retry');expect(started).toHaveLength(2);
  expect((await readInitialLaunch(a.operationId,f.root)).projectSlot).toBe('a');

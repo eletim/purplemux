@@ -2,7 +2,7 @@ import path from 'path';
 import fs from 'fs/promises';
 import {createWorkspaceRuntime} from '@/lib/workspace-runtime';
 import {getWorkspaceById,deleteWorkspaceIfEmpty,renameWorkspace} from '@/lib/workspace-store';
-import {getLayout,addTabToPane,renameTabInPane} from '@/lib/layout-store';
+import {getLayout,addTabToPane,renameTabInPane,removeTabFromPane} from '@/lib/layout-store';
 import {collectAllTabs,getFirstPaneId,collectPanes} from '@/lib/layout-tree';
 import {closeTabRuntime} from '@/lib/tab-runtime';
 import {getSessionPanePid} from '@/lib/tmux';
@@ -59,6 +59,13 @@ export async function projectCommand(x:Record<string,unknown>){
   }slot.name=name;await writeManaged(file,b);return slot;
  }
  if(x.action==='fence'){if(b.state==='deleted')return b;if(!await readManaged(file+'.deletion.json'))await writeManaged(file+'.deletion.json',{at:new Date().toISOString(),binding:b});b.state='deleting';await writeManaged(file,b);return b;}
+ if(x.action==='prune-runtime'){
+  const slot=b.slots[id(x.slotId)];if(!slot?.launchId)throw Error('Unknown runtime');await verifySlotAbsent(slot);
+  const r=await readInitialLaunch(slot.launchId);if(!r.receipt)throw Error('Runtime receipt missing');
+  const layout=await getLayout(b.workspaceId);const pane=collectPanes(layout.root).find(p=>p.tabs.some(t=>t.id===r.receipt.tabId));
+  if(pane)await removeTabFromPane(b.workspaceId,pane.id,r.receipt.tabId,null,{sessionName:r.receipt.sessionName});
+  return {pruned:true};
+ }
  if(x.action==='record-processes'){
   const s=b.slots[id(x.slotId)];if(!s?.launchId)throw Error('No native launch');
   const r=await readInitialLaunch(s.launchId);const list=x.processes as Array<{pid:number;start:string}>;

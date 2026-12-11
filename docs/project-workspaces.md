@@ -1,6 +1,6 @@
 # Managed Project workspaces (v1)
 
-Authenticated CLI/API, Linux Codex only. Existing unbound workspaces keep their dedicated launch behavior. A managed workspace cannot use the legacy initial-launch ownership path.
+Authenticated CLI/API, Linux Codex only. Existing unbound workspaces keep their dedicated launch behavior. Managed layout reconciliation never resurrects missing sessions or adopts orphan sessions; manual runtime restart is refused in favor of a generation exchange. A managed workspace cannot use the legacy initial-launch ownership path.
 
 `purplemux project-workspace identity` returns `{version:1,endpointId,providers:["codex"]}`. The stable identity belongs to this PurpleMux user's state directory, not a hostname or URL.
 
@@ -11,6 +11,7 @@ Authenticated CLI/API, Linux Codex only. Existing unbound workspaces keep their 
 * `rename` / `rename-slot`: same ownership IDs plus name (slotId for Agent). Changes labels only.
 * `fence`: same ownership IDs. Persists deletion snapshot and blocks new slots/initial launches/layout additions/restarts. Repeating a fence on a deleted binding does not resurrect it.
 * `record-processes`: same IDs + slotId + captured processes (`pid`, `start`). Durably binds the verified live root and its captured descendants before Village closes it. Deletion requires all recorded generations absent.
+* `prune-runtime`: same IDs + slotId. After recorded process-tree absence, removes a stale tab record under the layout lock only if its exact tmux session is absent. Never sends a process signal.
 * `release-shell`: same IDs + slotId. Only closes that generation's idle shell, verifying tab/session/PID-start identity and no children. An absent tab with a live recorded process is not success.
 * `delete`: same IDs. Requires fence, resolved launch receipts, no native processes, no unowned/manual/runtime tabs and absent owned shell processes. It invokes atomic `deleteWorkspaceIfEmpty`, then verifies workspace absence. A durable final deletion intent permits absence reconciliation after response loss; arbitrary disappearance without intent does not.
 
