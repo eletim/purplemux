@@ -35,6 +35,8 @@ export interface IAgentPreflight {
 }
 
 export interface IAgentRuntimeSnapshot {
+  /** Latest native turn boundary is terminal, with no newer input/work. */
+  terminalIdle?: boolean;
   idle: boolean;
   stale: boolean;
   lastAssistantSnippet: string | null;

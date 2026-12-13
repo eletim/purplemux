@@ -1,3 +1,4 @@
+import {bindingForWorkspace} from '@/lib/project-workspace-store';
 import fs from 'fs/promises';
 import path from 'path';
 import os from 'os';
@@ -355,6 +356,7 @@ export const createWorkspace = async (
 
 export const deleteWorkspace = async (workspaceId: string): Promise<boolean> =>
   withLock(async () => {
+    if(await bindingForWorkspace(workspaceId))throw Error('Managed workspace must be deleted through its Project');
     const data = (await readWorkspacesFile()) ?? emptyState();
     const idx = data.workspaces.findIndex((w) => w.id === workspaceId);
     if (idx === -1) return false;
@@ -375,8 +377,11 @@ export const deleteWorkspace = async (workspaceId: string): Promise<boolean> =>
  */
 export const deleteWorkspaceIfEmpty = async (
   workspaceId: string,
+  managedKey?: string,
 ): Promise<TDeleteWorkspaceIfEmptyResult> =>
   withLock(async () => {
+    const binding=await bindingForWorkspace(workspaceId);
+    if(binding&&(binding.key!==managedKey||binding.state!=='deleting'))throw Error('Managed workspace requires its deletion fence');
     const data = (await readWorkspacesFile()) ?? emptyState();
     const idx = data.workspaces.findIndex((workspace) => workspace.id === workspaceId);
     if (idx === -1) {
