@@ -45,7 +45,7 @@ export const toClaudeProjectName = (dirPath: string): string => {
   return `${sanitized.slice(0, MAX_SANITIZED_LENGTH)}-${hash}`;
 };
 
-const isClaudeExecutable = (args: string): boolean => /^(?:\S*\/)?claude(?:\s|$)/.test(args) || /^(?:\S*\/)?node\s+\S*\/(?:claude|claude\.js)(?:\s|$)/.test(args);
+const isClaudeExecutable = (args: string): boolean => /^(?:\S*\/)?claude(?:\s|$)/.test(args) || /^\S*\/@anthropic-ai\/claude-code\/bin\/claude\.exe(?:\s|$)/.test(args) || /^(?:\S*\/)?node\s+\S*\/(?:claude|claude\.js)(?:\s|$)/.test(args);
 export const claudeSessionFromProcessArgs = (args: string): string | null => {
   if (!isClaudeExecutable(args)) return null;
   const flags = [...args.matchAll(/(?:^|\s)--(?:session-id|resume)(?==|\s|$)/g)];
