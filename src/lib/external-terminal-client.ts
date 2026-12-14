@@ -96,6 +96,7 @@ export class ExternalTerminalClientResource {
         cwd: PRISTINE_ENV.HOME || '/', env: buildShellEnv(),
       }, {
         signal,
+        waitForCommands: true,
         onSpawn: (spawned) => {
           resource = new ExternalTerminalClientResource(
             backend, spawned, sessionId, windowId, shadowName, marker, registration, onInvalid,

@@ -20,8 +20,11 @@ for (const f of fs.readdirSync(standalone)) {
   }
 }
 
-// Dev-only files occasionally picked up by NFT — strip them out
-for (const f of ['CLAUDE.md', 'AGENTS.md']) {
+// NFT can also copy our custom server.ts alongside Next's generated server.js.
+// tsx resolves an explicit server.js require to that .ts sibling, preventing
+// the standalone HTTP server from starting. Only keep the generated entry.
+// Strip dev-only documentation picked up by NFT as well.
+for (const f of ['server.ts', 'CLAUDE.md', 'AGENTS.md']) {
   const p = path.join(standalone, f);
   if (fs.existsSync(p)) {
     fs.rmSync(p, { force: true });

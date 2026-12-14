@@ -3,14 +3,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => {
   const execChild = { kill: vi.fn() };
   const execFile = vi.fn((_file, _args, options, callback) => {
-    callback(null, options.encoding === 'buffer' ? Buffer.from('ok') : 'ok',
+    const text = _args.includes('wait-for') ? `${_args.at(-1)}\n` : 'ok';
+    callback(null, options.encoding === 'buffer' ? Buffer.from(text) : text,
       options.encoding === 'buffer' ? Buffer.alloc(0) : '');
     return execChild;
   });
   return {
     execFile,
     execChild,
-    ptySpawn: vi.fn(() => ({ kill: vi.fn() })),
+    ptySpawn: vi.fn(() => ({ kill: vi.fn(), onExit: vi.fn(() => ({ dispose: vi.fn() })) })),
   };
 });
 
@@ -20,7 +21,7 @@ vi.mock('child_process', async (importOriginal) => ({
 }));
 vi.mock('node-pty', () => ({ spawn: mocks.ptySpawn }));
 
-import { attachTmuxPty, execTmux, execTmuxBuffer,
+import { attachTmuxPty, spawnTmuxPty, execTmux, execTmuxBuffer,
   externalTmuxTarget, managedTmuxTarget } from '@/lib/tmux-target';
 
 describe('tmux target operations', () => {
@@ -129,7 +130,20 @@ describe('tmux target operations', () => {
       'capture-pane', '-e', '-S', '-5000', '-E', '-1',
       '-b', 'purplemux-history-id', '-t', '$1:@2',
       ';', 'attach-session', '-f', 'ignore-size', '-t', '$1:@2',
+      ';', 'wait-for', '-S', expect.stringMatching(/^purplemux-attach-/),
     ], expect.objectContaining({ name: 'xterm' }));
+  });
+
+  it('does not treat an empty successful wait process as command completion', async () => {
+    mocks.execFile.mockImplementationOnce((_file, _args, _options, callback) => {
+      callback(null, '', '');
+      return mocks.execChild;
+    });
+    const target = externalTmuxTarget('/known/tmux.sock', vi.fn().mockResolvedValue(undefined));
+    await expect(spawnTmuxPty(target, ['attach-session'],
+      { name: 'xterm', cols: 80, rows: 24, cwd: '/' }, { waitForCommands: true }))
+      .rejects.toThrow('completion was not confirmed');
+    expect(mocks.ptySpawn.mock.results[0]?.value.kill).toHaveBeenCalledWith('SIGKILL');
   });
 
   it('does not spawn a PTY when external validation fails', async () => {

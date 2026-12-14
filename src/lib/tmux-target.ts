@@ -7,6 +7,7 @@ import {
   type SpawnOptions,
 } from 'child_process';
 import * as pty from 'node-pty';
+import { randomUUID } from 'crypto';
 
 const MANAGED_SOCKET = 'purple';
 
@@ -124,18 +125,40 @@ export const spawnTmuxPty = async (
   settings: {
     signal?: AbortSignal;
     onSpawn?: (client: pty.IPty) => void;
+    waitForCommands?: boolean;
   } = {},
 ): Promise<pty.IPty> => {
   await validateTmuxTarget(target, settings.signal);
-  const client = pty.spawn('tmux', tmuxTargetArgs(target, args), options);
-  // Callers that consume control mode must subscribe before initial protocol events.
-  settings.onSpawn?.(client);
+  const readyChannel = settings.waitForCommands ? `purplemux-attach-${randomUUID()}` : null;
+  const clientArgs = readyChannel ? [...args, ';', 'wait-for', '-S', readyChannel] : args;
+  const client = pty.spawn('tmux', tmuxTargetArgs(target, clientArgs), options);
+  const exited = new AbortController();
+  const exitListener = readyChannel ? client.onExit(() => exited.abort()) : undefined;
   try {
+    // Subscribe before yielding so early protocol events and exit are retained.
+    settings.onSpawn?.(client);
     await validateTmuxTarget(target, settings.signal);
+    if (readyChannel) {
+      // PTY creation is not tmux command completion. Consume the signal from
+      // this client's queue before observing registration or captured history.
+      // tmux retains an early signal, so neither ordering loses the wakeup.
+      const signal = AbortSignal.any([
+        AbortSignal.timeout(5000), exited.signal, ...(settings.signal ? [settings.signal] : []),
+      ]);
+      const { stdout } = await execTmux(target, [
+        'wait-for', readyChannel, ';', 'display-message', '-p', readyChannel,
+      ], { signal });
+      signal.throwIfAborted();
+      if (stdout.trim() !== readyChannel) throw new Error('Tmux attachment completion was not confirmed');
+    }
     return client;
   } catch (error) {
-    client.kill();
+    // A client blocked in wait-for can defer SIGHUP. This is only our newly
+    // spawned PTY client, never the server or a pre-existing client/session.
+    try { client.kill('SIGKILL'); } catch { /* Already exited. */ }
     throw error;
+  } finally {
+    exitListener?.dispose();
   }
 };
 
@@ -166,5 +189,7 @@ export const attachTmuxPty = async (
     : controlMode
       ? ['-u', '-C', 'attach-session', '-f', externalFlags, '-t', sessionName]
       : ['-u', ...attachArgs];
-  return spawnTmuxPty(target, clientArgs, options, settings);
+  return spawnTmuxPty(target, clientArgs, options, {
+    ...settings, waitForCommands: !!settings.historyCapture,
+  });
 };
