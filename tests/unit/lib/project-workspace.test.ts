@@ -1,16 +1,16 @@
 import {it,expect,vi,beforeEach,afterEach} from 'vitest';
 import fs from 'fs/promises';import os from 'os';import path from 'path';import {randomUUID,createHash} from 'crypto';
-const mock=vi.hoisted(()=>({tabs:[] as any[],exists:true,creates:0,gone:false}));
+const mock=vi.hoisted(()=>({tabs:[] as any[],exists:true,creates:0,gone:false,launch:null as Record<string,unknown>|null}));
 vi.mock('@/lib/workspace-runtime',()=>({createWorkspaceRuntime:async()=>{mock.creates++;mock.exists=true;mock.tabs=[{id:'tab-shell',sessionName:'shell'}];return {workspace:{id:'ws-project'},initialTab:{tabId:'tab-shell'}};}}));
 vi.mock('@/lib/workspace-store',()=>({getWorkspaceById:async()=>mock.exists?{id:'ws-project'}:null,deleteWorkspaceIfEmpty:async()=>{if(mock.tabs.length)return {status:'not-empty'};mock.exists=false;return {status:'deleted'};}}));
 vi.mock('@/lib/layout-store',()=>({getLayout:async()=>({root:{type:'pane',id:'pane',tabs:mock.tabs}}),addTabToPane:async(_w:any,_p:any,name:any)=>{const t={id:'tab-'+randomUUID(),name,sessionName:'shell'};mock.tabs.push(t);return t;}}));
-vi.mock('@/lib/layout-tree',()=>({collectAllTabs:(r:any)=>r.tabs,getFirstPaneId:()=> 'pane'}));
+vi.mock('@/lib/layout-tree',()=>({collectAllTabs:(r:any)=>r.tabs,getFirstPaneId:()=> 'pane',collectPanes:(r:{tabs:unknown[]})=>[r]}));
 vi.mock('@/lib/tab-runtime',()=>({closeTabRuntime:async()=>{throw Error('manual shell protected');}}));
 vi.mock('@/lib/tmux',()=>({getSessionPanePid:async()=>mock.gone?null:process.pid}));
-vi.mock('@/lib/codex-initial-launch',()=>({readInitialLaunch:async()=>({state:'unknown',processMatches:false}),verifyInitialContract:(c:string,h:string)=>{if(createHash('sha256').update(c).digest('hex')!==h)throw Error('hash');}}));
+vi.mock('@/lib/codex-initial-launch',()=>({readInitialLaunch:async()=>mock.launch||({state:'unknown',processMatches:false}),verifyInitialContract:(c:string,h:string)=>{if(createHash('sha256').update(c).digest('hex')!==h)throw Error('hash');}}));
 import {projectCommand,projectRead} from '@/lib/project-workspace';
 let home:string;const original=os.homedir;
-beforeEach(async()=>{home=await fs.mkdtemp(path.join(os.tmpdir(),'managed-project-test-'));vi.spyOn(os,'homedir').mockReturnValue(home);mock.tabs=[];mock.creates=0;mock.gone=false;const read=fs.readFile.bind(fs);vi.spyOn(fs,'readFile').mockImplementation(((...args:any[])=>{if(mock.gone&&String(args[0]).startsWith('/proc/'))return Promise.reject(Object.assign(Error('absent'),{code:'ENOENT'}));return (read as any)(...args);}) as any);});
+beforeEach(async()=>{home=await fs.mkdtemp(path.join(os.tmpdir(),'managed-project-test-'));vi.spyOn(os,'homedir').mockReturnValue(home);mock.tabs=[];mock.launch=null;mock.creates=0;mock.gone=false;const read=fs.readFile.bind(fs);vi.spyOn(fs,'readFile').mockImplementation(((...args:any[])=>{if(mock.gone&&String(args[0]).startsWith('/proc/'))return Promise.reject(Object.assign(Error('absent'),{code:'ENOENT'}));return (read as any)(...args);}) as any);});
 afterEach(async()=>{vi.restoreAllMocks();await fs.rm(home,{recursive:true,force:true});});
 const base=()=>({villageId:randomUUID(),projectId:randomUUID(),operationId:randomUUID(),name:'isolated',cwd:os.tmpdir()});
 it('one project workspace, isolated slots and idempotent creation',async()=>{
@@ -52,4 +52,16 @@ it('Claude profiles are generation-bound and cannot be changed by replay',async(
  expect(await projectCommand(request)).toEqual(result);
  await expect(projectCommand({...request,launchProfile:{...request.launchProfile,effort:'low'}})).rejects.toThrow('identity reused');
  await expect(projectCommand({...request,provider:'codex'})).rejects.toThrow('mismatch');
+});
+
+it('absent launcher without spawn intent can be pruned, but child uncertainty stays blocked',async()=>{
+ const {bindingFile,writeManaged}=await import('@/lib/project-workspace-store');
+ const x=base();await projectCommand({...x,action:'create'});const b=(await projectRead(x.villageId,x.projectId))!;
+ const slotId='slot-reconcile';b.slots[slotId]={id:slotId,agentId:'agent-test',generation:'generation-test',name:'test',cwd:'/tmp',contract:'test',contractHash:'test',state:'ready',launchId:'launch-test'};await writeManaged(bindingFile(b.key),b);
+ mock.launch={state:'started',processAbsent:true,processMatches:false,receipt:{tabId:'absent-native'},stages:{'runtime-intent':{}}};
+ expect(await projectCommand({...x,action:'prune-runtime',slotId})).toEqual({pruned:true});
+ mock.launch.stages={'runtime-intent':{},'spawn-intent':{}};
+ await expect(projectCommand({...x,action:'prune-runtime',slotId})).rejects.toThrow('tree was not recorded');
+ mock.launch.processAbsent=false;
+ await expect(projectCommand({...x,action:'prune-runtime',slotId})).rejects.toThrow('absence unconfirmed');
 });

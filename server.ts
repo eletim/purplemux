@@ -364,6 +364,8 @@ export const DEFAULT_PORT = 8022;
 export const start = async (opts?: IStartOptions): Promise<IStartResult> => {
   const port = opts?.port ?? parseInt(process.env.PORT || String(DEFAULT_PORT), 10);
   const appDir = process.env.__PMUX_APP_DIR || process.cwd();
+  // Next standalone changes cwd; lazy CLI launch routes must keep the source root.
+  process.env.__PMUX_APP_DIR = appDir;
 
   await acquireLock(port);
   registerLockCleanup();
