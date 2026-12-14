@@ -116,6 +116,9 @@ async function verifySlotAbsent(slot:Slot){
  if(!slot.launchId)return;
  const r=await readInitialLaunch(slot.launchId);if(!r.processAbsent)throw Error('Native process absence unconfirmed');
  if(r.state==='failed-before-launch')return;
+ // An absent launcher cannot later create a child. The runner durably writes
+ // spawn-intent before spawning; this only reconciles a never-started model.
+ if(r.receipt&&r.processMatches===false&&r.stages?.['runtime-intent']&&!r.stages['spawn-intent']&&!r.stages['spawned'])return;
  if(!slot.ownedProcesses?.length)throw Error('Native process tree was not recorded before stop');
  for(const p of slot.ownedProcesses)if(await processPresent(p.pid,p.start))throw Error('Recorded native descendant remains');
 }
