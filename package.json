@@ -47,7 +47,7 @@
     "pack:electron": "pnpm build:electron && electron-builder --mac",
     "pack:electron:dev": "pnpm build:electron && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac -c.mac.identity=null -c.mac.notarize=false",
     "prestart": "node scripts/ensure-prompt-prefix.js",
-    "start": "node scripts/build-fingerprint.js check && NODE_ENV=production tsx server.ts",
+    "start": "node scripts/build-fingerprint.js check && NODE_ENV=production node dist/server.js",
     "lint": "eslint",
     "check:version": "node scripts/check-version.mjs",
     "test": "vitest run",
