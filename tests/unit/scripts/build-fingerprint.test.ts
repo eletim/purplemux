@@ -30,6 +30,8 @@ describe('source production-build fingerprint', () => {
   it('gates pnpm start and records freshness only after the production build steps', async () => {
     const packageJson = JSON.parse(await fs.readFile(path.join(process.cwd(), 'package.json'), 'utf8'));
     expect(packageJson.scripts.start).toMatch(/^node scripts\/build-fingerprint\.js check && /);
+    expect(packageJson.scripts.start).toContain('node dist/server.js');
+    expect(packageJson.scripts.start).not.toContain('tsx server.ts');
     expect(packageJson.scripts.build).toMatch(/^node scripts\/build-fingerprint\.js begin && /);
     expect(packageJson.scripts.build).toMatch(/tsup && node scripts\/build-fingerprint\.js write$/);
   });
