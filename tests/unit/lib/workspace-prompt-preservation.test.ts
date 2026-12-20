@@ -13,7 +13,7 @@ describe.each([['Codex', writeCodexPromptFile, getCodexPromptPath], ['Claude', w
 async function create() { fixture.dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pmux-prompt-')); await writePrompt(workspace); return getPromptPath(workspace.id); }
  it('keeps appended contracts and arbitrary additional instructions byte-for-byte over repeated startup/workspace updates', async () => {
   const file = await create(), generated = await fs.readFile(file, 'utf8');
-  const before = generated + '\n<ai-village-instructions version="2">\n固定契約\n</ai-village-instructions>\nCUSTOM "quotes"\r\n';
+  const before = generated + '\n<consumer-instructions>\n固定契約\n</consumer-instructions>\nCUSTOM "quotes"\r\n';
   await fs.writeFile(file, before); const writer = vi.spyOn(fs, 'writeFile');
   await writePrompt(workspace); await writePrompt({ ...workspace, name: 'new name' });
   expect(await fs.readFile(file, 'utf8')).toBe(before); expect(writer).not.toHaveBeenCalled();

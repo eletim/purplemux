@@ -33,8 +33,9 @@ TAB_ID. The new guard flag in a message never enables the guard or disappears.
 `tab initial-launch JSON` / `tab initial-status OPERATION_ID` は新しいlocal Linux
 Codex TUIだけを初回argvで起動する。稼働composer/send-keysは使わない。
 JSONはoperationId(UUID),workspaceId,tabId(tab-relay-UUID),runId(UUID),body,
-contractHash(固定ai-village-instructionsブロックのSHA256)。本文はUTF-8 64KB以下。
-固定契約ブロックが唯一で一致し、実際のdeveloper_instructions引数とも一致する場合だけ起動。
+contractHash(不透明な指示全文のSHA256。既存所有識別子を保持する場合はinstructionsHashで全文の受渡しを別に束縛)。本文はUTF-8 64KB以下。
+指示全文の指紋が一致し、実際のdeveloper_instructions引数とも一致する場合だけ起動。
+本文のタグ・版・書式は利用側の責任であり、PurpleMuxは解釈しない。
 専用ledgerをfsyncしてから作成。一度の操作は結果照会のみで、unknownを再実行しない。
 新tab作成途中の障害でも、起動済みかもしれないTUIを自動kill/rollbackしない。
 status receiptはpane PID/startTicksを再読取する。sessionと本文の受付は呼出元の村が別途照合。
