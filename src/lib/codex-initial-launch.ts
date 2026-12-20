@@ -24,14 +24,14 @@ export interface InitialLaunch {
   operationId: string; workspaceId: string; tabId: string; runId: string;
   body: string; contractHash: string;
   projectSlot?: string;
+  instructionsHash?: string;
   owner?: {shellTabId:string;shellSessionName:string;previousOperationId?:string};
 }
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
-// Version 5 adds coordinator reply semantics. Exact single-block/hash binding remains mandatory.
+// Consumer instructions are opaque. The fingerprint binds all UTF-8 bytes.
 export function verifyInitialContract(contract: string, expectedHash: string) {
-  const blocks = contract.match(/<ai-village-instructions version="[12345]">[\s\S]*?<\/ai-village-instructions>/g) ?? [];
-  if (blocks.length !== 1 || (contract.match(/<ai-village-instructions\b/g) ?? []).length !== 1 || digest(blocks[0]) !== expectedHash)
-    throw Error('Startup contract changed');
+  if (typeof contract !== 'string' || !contract.trim() || digest(contract) !== expectedHash)
+    throw Error('Startup instructions changed');
 }
 const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const base = () => path.join(os.homedir(), '.purplemux', 'initial-codex-launch');
@@ -94,7 +94,7 @@ const start = async (x: InitialLaunch, dir: string) => {
   const managed = x.projectSlot ? (await bindingForWorkspace(ws.id))?.slots[x.projectSlot] : null;
   if(x.projectSlot && !managed)throw Error('Managed slot missing');
   const contract = managed?.contract ?? await fs.readFile(getCodexPromptPath(ws.id), 'utf8');
-  verifyInitialContract(contract, x.contractHash);
+  verifyInitialContract(contract, x.instructionsHash ?? x.contractHash);
   stage='runtime-arguments';
   const provider=managed?.provider??'codex';
   const paneId = getFirstPaneId((await getLayout(ws.id)).root);
@@ -124,7 +124,7 @@ const start = async (x: InitialLaunch, dir: string) => {
   // After this durable boundary any exception is uncertain, never prelaunch rejection.
   runtimeMayExist=true;
   await durable(path.join(dir,'runtime-intent.json'),{stage:'runtime-create'});
-  const tab = await addTabToPane(ws.id, paneId, managed?.name ?? 'Village input', managed?.cwd ?? ws.directories[0], provider==='claude'?'claude-code':'codex-cli', { tabId: x.tabId, command });
+  const tab = await addTabToPane(ws.id, paneId, managed?.name ?? 'Initial input', managed?.cwd ?? ws.directories[0], provider==='claude'?'claude-code':'codex-cli', { tabId: x.tabId, command });
   if (!tab) throw Error('Pane missing');
   if(prepared)await markLaunchApplied(prepared.receipt);
   await registerExistingRuntimeTab(ws.id, tab.id);
@@ -177,20 +177,21 @@ async function withInitialOwner<T>(x:InitialLaunch,root:string,start:()=>Promise
  }finally{await lock.close();await fs.unlink(path.join(slot,'lock'));}
 }
 export async function launchInitialCodex(x: InitialLaunch, options: { root?: string; start?: (x: InitialLaunch) => Promise<{workspaceId:string;tabId:string;sessionName:string;pid:number;startTicks:string}> } = {}) {
-  if (!x || Object.keys(x).filter(k=>!['owner','projectSlot'].includes(k)).sort().join(',') !== 'body,contractHash,operationId,runId,tabId,workspaceId'
+  if (!x || Object.keys(x).filter(k=>!['owner','projectSlot','instructionsHash'].includes(k)).sort().join(',') !== 'body,contractHash,operationId,runId,tabId,workspaceId'
     || !/^ws-[\w-]+$/.test(x.workspaceId) || x.tabId !== 'tab-relay-' + key(x.operationId)
     || !/^[a-f0-9-]{36}$/.test(x.runId) || !/^[a-f0-9]{64}$/.test(x.contractHash)
     || typeof x.body !== 'string' || !x.body.trim() || Buffer.byteLength(x.body) > 64000) throw Error('Invalid initial launch binding');
+  if(x.instructionsHash!==undefined&&!/^[a-f0-9]{64}$/.test(x.instructionsHash))throw Error('Invalid instructions fingerprint');
   if(x.owner&&(!x.owner.shellTabId||!x.owner.shellSessionName||Object.keys(x.owner).some(k=>!['shellTabId','shellSessionName','previousOperationId'].includes(k))))throw Error('Invalid initial owner');
   if(x.owner?.previousOperationId)key(x.owner.previousOperationId);
   const root = options.root ?? base(), dir = path.join(root, key(x.operationId));
   await fs.mkdir(root, { recursive: true, mode: 0o700 });
-  const intent = { operationId: x.operationId, workspaceId: x.workspaceId, tabId: x.tabId, runId: x.runId, bodyHash: digest(x.body), contractHash: x.contractHash,...(x.owner?{owner:x.owner}:{}),...(x.projectSlot?{projectSlot:x.projectSlot}:{}) };
+  const intent = { operationId: x.operationId, workspaceId: x.workspaceId, tabId: x.tabId, runId: x.runId, bodyHash: digest(x.body), contractHash: x.contractHash,...(x.owner?{owner:x.owner}:{}),...(x.projectSlot?{projectSlot:x.projectSlot}:{}),...(x.instructionsHash?{instructionsHash:x.instructionsHash}:{}) };
   try { await fs.mkdir(dir, { mode: 0o700 }); }
   catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
     const existing = await readInitialLaunch(x.operationId, root);
-    if(existing.state!=='unknown'||'bodyHash' in existing){for(const k of ['owner','projectSlot'] as const)if(JSON.stringify(existing[k])!==JSON.stringify(intent[k]))throw Error('Initial launch operation reused');}
+    if(existing.state!=='unknown'||'bodyHash' in existing){for(const k of ['owner','projectSlot','instructionsHash'] as const)if(JSON.stringify(existing[k])!==JSON.stringify(intent[k]))throw Error('Initial launch operation reused');}
     for (const [k, v] of Object.entries(intent)) if (k in existing && JSON.stringify(existing[k as keyof typeof existing]) !== JSON.stringify(v)) throw Error('Initial launch operation reused');
     return existing; // Including incomplete intent: never execute it again.
   }

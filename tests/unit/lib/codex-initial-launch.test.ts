@@ -84,15 +84,14 @@ it('known contract rejection can replace its owner; unknown execution cannot',as
  }finally{ownership.present=false;await fs.rm(dir,{recursive:true,force:true});}
 });
 
-it('coordinator contract 5 preserves exact binding and rejects unknown, duplicate and altered blocks',()=>{
- for(const version of [1,2,3,4,5]){
-  const body=`<ai-village-instructions version="${version}">ordinary work</ai-village-instructions>`;
-  expect(()=>verifyInitialContract('# platform context\n'+body,hash(body))).not.toThrow();
-  expect(()=>verifyInitialContract(body+'\n'+body,hash(body))).toThrow();
-  expect(()=>verifyInitialContract(body.replace('ordinary','changed'),hash(body))).toThrow();
+it('opaque instructions bind the complete body without consumer-specific syntax',()=>{
+ for(const body of ['plain instructions', '# context\n任意の本文', '<custom version="99">one</custom>']){
+  expect(()=>verifyInitialContract(body,hash(body))).not.toThrow();
+  expect(()=>verifyInitialContract('prefix\n'+body,hash(body))).toThrow();
+  expect(()=>verifyInitialContract(body+'changed',hash(body))).toThrow();
  }
- const unknown='<ai-village-instructions version="6">unknown</ai-village-instructions>';
- expect(()=>verifyInitialContract(unknown,hash(unknown))).toThrow();
- const valid='<ai-village-instructions version="4">ordinary</ai-village-instructions>';
- expect(()=>verifyInitialContract(valid+unknown,hash(valid))).toThrow();
+});
+
+it('optional opaque fingerprint is part of immutable launch identity including omission',async()=>{
+ const dir=await root(),x={...input(),instructionsHash:hash('whole instructions')};try{await launchInitialCodex(x,{root:dir,start:receipt});const{instructionsHash,...without}=x;await expect(launchInitialCodex(without,{root:dir,start:receipt})).rejects.toThrow('reused');await expect(launchInitialCodex({...x,instructionsHash:hash('changed')},{root:dir,start:receipt})).rejects.toThrow('reused');}finally{await fs.rm(dir,{recursive:true,force:true});}
 });

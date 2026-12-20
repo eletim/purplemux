@@ -28,7 +28,7 @@
   Frontend は runtime を表示・操作するための層であり、runtime の存在、identity、ownership、lifecycle の正本を持たない。
 
 - **Public contracts define external integration.**  
-  AWM 等の外部システムは、PurpleMux が公開する CLI、API、URL 等を通して連携する。private file、Frontend 内部状態、非公開の実装詳細を正式な連携手段としない。
+  外部システムは、PurpleMux が公開する CLI、API、URL 等を通して連携する。private file、Frontend 内部状態、非公開の実装詳細を正式な連携手段としない。
 
 - **PurpleMux is not a workflow engine.**  
   タスク分解、実行順序、レビュー手順、再試行方針、複数 Agent の進行制御は PurpleMux の責務としない。それらは利用者または上位システムが担う。
