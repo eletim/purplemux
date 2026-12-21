@@ -5,6 +5,7 @@ import { parse as parseToml } from 'smol-toml';
 import { CODEX_HOOK_SCRIPT_PATH } from '@/lib/hook-settings';
 import { enqueueSystemToast } from '@/lib/sync-server';
 import { createLogger } from '@/lib/logger';
+import { ensureOwnHookTrust } from './hook-trust';
 
 const log = createLogger('codex-config');
 
@@ -154,6 +155,7 @@ export const buildCodexHookFlags = async (): Promise<ICodexHookFlagsResult> => {
     });
   }
 
+  await ensureOwnHookTrust(args, CODEX_HOOK_SCRIPT_PATH);
   return { args, parseError: user.parseError, userEntryCount };
 };
 
