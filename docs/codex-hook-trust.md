@@ -1,0 +1,7 @@
+# Codex hook trust at launch
+
+PurpleMux adds six session-flag hooks for its own status script. Before new or resumed Codex launches it asks the installed Codex app-server for their exact metadata. Only the six first entries in the session-flags source, with the exact PurpleMux command and expected handler shape, are eligible. The native current hashes are registered with `config/batchWrite` using the user layer's `expectedVersion`; existing trusted entries require no write. A second native list confirms the write. This is provider behavior and has no consumer-specific knowledge.
+
+Other user, project and plugin hooks remain subject to review. The implementation does not use a global bypass, does not change enabled/disabled state, and does not compute Codex fingerprints itself. A changed protocol, conflict, missing definition, timeout or unconfirmed response fails the launch preparation; it never sends a model input or retries a launch. The process is bounded to 15 seconds and its output to 2 MiB.
+
+Validation: unit checks for exact source/command/key, duplicates, omissions and malformed hashes; installed Codex with an empty isolated CODEX_HOME confirms six trusted hooks while an additional hook remains untrusted. Passing hooks.state as CLI flags alone was tested and found ineffective, so native configuration registration is required. The existing provider-launch-updates Claude expectation fails on the unchanged integration baseline because Claude now includes --session-id.
