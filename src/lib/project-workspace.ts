@@ -119,6 +119,13 @@ async function verifySlotAbsent(slot:Slot){
  // An absent launcher cannot later create a child. The runner durably writes
  // spawn-intent before spawning; this only reconciles a never-started model.
  if(r.receipt&&r.processMatches===false&&r.stages?.['runtime-intent']&&!r.stages['spawn-intent']&&!r.stages['spawned'])return;
+ // A supervised successful exit is distinct from a vanished/killed launcher.
+ // Native close records prove the child exited; still recheck both generations.
+ const exit=r.stages?.exit as {stage?:string;exitCode?:number;signal?:string|null}|undefined;
+ const spawned=r.stages?.spawned as {pid?:number;startTicks?:string}|undefined;
+ if(!slot.ownedProcesses?.length&&r.state==='started'&&r.projectSlot===slot.id&&r.receipt&&r.processMatches===false&&
+  exit?.stage==='exited'&&exit.exitCode===0&&exit.signal===null&&spawned?.pid&&spawned.startTicks&&
+  !await processPresent(r.receipt.pid,r.receipt.startTicks)&&!await processPresent(spawned.pid,spawned.startTicks))return;
  if(!slot.ownedProcesses?.length)throw Error('Native process tree was not recorded before stop');
  for(const p of slot.ownedProcesses)if(await processPresent(p.pid,p.start))throw Error('Recorded native descendant remains');
 }

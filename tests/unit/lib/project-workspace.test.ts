@@ -65,3 +65,14 @@ it('absent launcher without spawn intent can be pruned, but child uncertainty st
  mock.launch.processAbsent=false;
  await expect(projectCommand({...x,action:'prune-runtime',slotId})).rejects.toThrow('absence unconfirmed');
 });
+
+it('successful supervised native exit permits reconciliation; killed, foreign and missing exits do not',async()=>{
+ const {bindingFile,writeManaged}=await import('@/lib/project-workspace-store');
+ const x=base();await projectCommand({...x,action:'create'});const b=(await projectRead(x.villageId,x.projectId))!;
+ const slotId='slot-natural-exit';b.slots[slotId]={id:slotId,agentId:'agent-test',generation:'generation-test',name:'test',cwd:'/tmp',contract:'test',contractHash:'test',state:'ready',launchId:'launch-test'};await writeManaged(bindingFile(b.key),b);
+ const good={state:'started',projectSlot:slotId,processAbsent:true,processMatches:false,receipt:{tabId:'absent-native',pid:101,startTicks:'11'},stages:{'runtime-intent':{},'spawn-intent':{},spawned:{pid:102,startTicks:'12'},exit:{stage:'exited',exitCode:0,signal:null}}};
+ mock.gone=true;mock.launch=structuredClone(good);expect(await projectCommand({...x,action:'prune-runtime',slotId})).toEqual({pruned:true});
+ for(const alter of [(v:any)=>delete v.stages.exit,(v:any)=>v.stages.exit.signal='SIGTERM',(v:any)=>v.stages.exit.exitCode=1,(v:any)=>v.projectSlot='other',(v:any)=>delete v.stages.spawned,(v:any)=>v.processAbsent=false]){mock.launch=structuredClone(good);alter(mock.launch);await expect(projectCommand({...x,action:'prune-runtime',slotId})).rejects.toThrow();}
+ mock.gone=false;mock.launch={...structuredClone(good),receipt:{...good.receipt,pid:process.pid,startTicks:(await fs.readFile(`/proc/${process.pid}/stat`,'utf8')).split(') ').at(-1)!.split(' ')[19]}};
+ await expect(projectCommand({...x,action:'prune-runtime',slotId})).rejects.toThrow();
+});
