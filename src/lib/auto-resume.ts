@@ -140,6 +140,8 @@ export const executeAutoResume = async (targets: IAutoResumeTarget[]): Promise<v
 };
 
 export const autoResumeOnStartup = async (): Promise<void> => {
+  // Code-only maintenance can preserve live sessions without restarting old providers.
+  if (process.env.PURPLEMUX_AUTO_RESUME === 'false') return;
   const targets = await findAutoResumeTargets();
   if (targets.length === 0) return;
 
