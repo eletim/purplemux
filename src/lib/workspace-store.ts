@@ -1,3 +1,4 @@
+import {activeWorkspaceIds} from '@/lib/management-retirement';
 import {bindingForWorkspace} from '@/lib/project-workspace-store';
 import fs from 'fs/promises';
 import path from 'path';
@@ -77,6 +78,8 @@ const withLock = async <T>(fn: () => Promise<T>): Promise<T> => {
     release!();
   }
 };
+
+export const withWorkspaceMaintenance = withLock;
 
 const emptyState = (): IWorkspacesData => ({
   workspaces: [],
@@ -241,9 +244,11 @@ export const initWorkspaceStore = async (): Promise<void> => {
     return;
   }
 
+  const active=await activeWorkspaceIds(data.workspaces.map(w=>w.id));
   const allTmuxSessions = await listSessions();
 
   for (const ws of data.workspaces) {
+    if(!active.has(ws.id))continue;
     const layoutFile = resolveLayoutFile(ws.id);
     let layout = await readLayoutFile(layoutFile);
 
@@ -281,17 +286,18 @@ export const getWorkspaces = async (): Promise<{
   const data = await readWorkspacesFile();
   if (!data) return { workspaces: [], groups: [], sidebarCollapsed: false, sidebarWidth: 220 };
 
+  const active=await activeWorkspaceIds(data.workspaces.map(w=>w.id));
   return {
-    workspaces: data.workspaces,
+    workspaces: data.workspaces.filter(w=>active.has(w.id)),
     groups: data.groups ?? [],
-    activeWorkspaceId: data.activeWorkspaceId,
+    activeWorkspaceId: data.activeWorkspaceId&&active.has(data.activeWorkspaceId)?data.activeWorkspaceId:undefined,
     sidebarCollapsed: data.sidebarCollapsed,
     sidebarWidth: data.sidebarWidth,
   };
 };
 
 export const getActiveWorkspaceId = async (): Promise<string | null> => {
-  const data = await readWorkspacesFile();
+  const data = await getWorkspaces();
   if (data?.activeWorkspaceId && data.workspaces.some((w) => w.id === data.activeWorkspaceId)) {
     return data.activeWorkspaceId;
   }
@@ -299,6 +305,7 @@ export const getActiveWorkspaceId = async (): Promise<string | null> => {
 };
 
 export const getWorkspaceById = async (wsId: string): Promise<IWorkspace | undefined> => {
+  if(!(await activeWorkspaceIds([wsId])).has(wsId))return undefined;
   const data = await readWorkspacesFile();
   return data?.workspaces.find((w) => w.id === wsId);
 };

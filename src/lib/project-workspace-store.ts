@@ -33,5 +33,5 @@ export async function bindingForWorkspace(ws:string):Promise<Binding|null>{
 }
 export async function assertProjectWritable(ws:string){const b=await bindingForWorkspace(ws);if(b&&b.state!=='ready')throw Error('Project workspace is fenced: '+b.state);}
 export async function projectIdentity(){
- return managedLock('identity',async()=>{const f=path.join(managedRoot(),'identity.json');let d=await readManaged<{id:string}>(f);if(!d){d={id:randomUUID()};await writeManaged(f,d);}return {version:1,endpointId:d.id,providers:['codex','claude'],launchProfiles:['claude']};});
+ return managedLock('identity',async()=>{const f=path.join(managedRoot(),'identity.json');let d=await readManaged<{id:string}>(f);if(!d){d={id:randomUUID()};await writeManaged(f,d);}return {version:1,managementMigration:1,endpointId:d.id,providers:['codex','claude'],launchProfiles:['claude']};});
 }

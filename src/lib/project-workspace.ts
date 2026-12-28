@@ -1,3 +1,4 @@
+import {assertWorkspaceActive} from '@/lib/management-retirement';
 import {parseLaunchProfile} from '@/lib/launch-profile';
 import path from 'path';
 import fs from 'fs/promises';
@@ -37,6 +38,7 @@ export async function projectCommand(x:Record<string,unknown>){
   catch(e){b.state='unknown';b.error=String(e);await writeManaged(file,b);}return b;
  }
  if(!b?.workspaceId)throw Error('Project binding unavailable; reconcile creation');
+ await assertWorkspaceActive(b.workspaceId);
  if(x.action==='prepare'){
   if(b.state!=='ready')throw Error('Project fenced');
   const slotId=id(x.slotId),agentId=id(x.agentId),generation=id(x.generation),name=text(x.name),cwd=String(x.cwd),contract=String(x.contract),contractHash=String(x.contractHash);

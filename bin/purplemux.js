@@ -11,7 +11,7 @@ if (!process.env.__PMUX_PRISTINE_ENV) {
 const path = require('path');
 
 const CLI_COMMANDS = new Set([
-  'workspace', 'workspaces', 'project-workspace', 'ext-review', 'external-server', 'tab', 'memory', 'mem', 'api-guide', 'help',
+  'management-migration', 'workspace', 'workspaces', 'project-workspace', 'ext-review', 'external-server', 'tab', 'memory', 'mem', 'api-guide', 'help',
 ]);
 
 import('update-notifier')

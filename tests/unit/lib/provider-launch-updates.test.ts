@@ -46,7 +46,10 @@ describe('managed provider update settings', () => {
     ['new', undefined, []],
     ['resumed', SESSION_ID, ['resume', SESSION_ID]],
   ] as const)('adds the Codex update override exactly once for a %s launch', async (_kind, resumeId, prefix) => {
-    vi.spyOn(fs, 'readFile').mockResolvedValue('developer prompt');
+    vi.spyOn(fs, 'readFile').mockImplementation(async (file) => {
+      if (String(file).startsWith('/prompts/')) return 'developer prompt';
+      throw Object.assign(new Error('fixture file absent'), {code:'ENOENT'});
+    });
 
     const args = await buildCodexRuntimeArgs("workspace's id", resumeId);
 

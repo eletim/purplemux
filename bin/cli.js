@@ -532,6 +532,7 @@ Commands:
   tab browser network -w WS TAB_ID         Read recent network entries, or with --request ID to fetch body
                           [--since MS] [--method M] [--url SUBSTR] [--status CODE] [--request ID]
   tab browser eval -w WS TAB_ID EXPR       Evaluate JS expression inside the tab; returns serialized value
+  management-migration plan|get ID|apply JSON  Explicit archive/retire; stop attempts may remain unknown
   project-workspace identity|get [JSON]    Read endpoint identity / durable project binding
   project-workspace ACTION JSON            create, prepare, rename, rename-slot, fence, record-processes, release-shell, delete
                                            See docs/project-workspaces.md; unknown receipt is never replayed
@@ -556,6 +557,13 @@ const main = async () => {
       if (sub === 'delete') return cmdWorkspaceDelete(rest);
       die(`unknown workspace command: ${sub || '(none)'}. Run 'purplemux help' for usage.`);
       break;
+    case 'management-migration': {
+      requireEnv();
+      if(sub==='plan')return out((await api('GET','/api/cli/management-migration')).body);
+      if(sub==='get')return out((await api('GET','/api/cli/management-migration?operationId='+encodeURIComponent(rest[0]))).body);
+      if(sub==='apply')return out((await api('POST','/api/cli/management-migration',JSON.parse(rest[0]||'{}'))).body);
+      return die('management-migration plan|get ID|apply JSON');
+    }
     case 'project-workspace': {
       requireEnv();
       if(sub==='identity'){const {body}=await api('GET','/api/cli/project-workspaces');return out(body);}

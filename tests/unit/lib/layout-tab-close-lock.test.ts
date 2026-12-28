@@ -185,3 +185,16 @@ describe('removeTabFromPane serialization', () => {
     await expect(runWithExistingTab(workspaceId, createdTab.id, vi.fn())).resolves.toBe(false);
   });
 });
+
+it('retired workspace cannot send, restart or recreate and its layout remains intact',async()=>{
+ await fs.mkdir(path.dirname(resolveLayoutFile(workspaceId)),{recursive:true});
+ const original=JSON.stringify({root:{type:'pane',id:'pane-1',tabs:[{id:'tab-1',sessionName:'session-tab-1',name:'old',panelType:'terminal'}]}});
+ await fs.writeFile(resolveLayoutFile(workspaceId),original);
+ const {writeManaged}=await import('@/lib/project-workspace-store');
+ const {retirementFile}=await import('@/lib/management-retirement');
+ await writeManaged(retirementFile(),[{operationId:'retirement-test',workspaceIds:[workspaceId],sessions:['session-tab-1']}]);
+ const callback=vi.fn();await expect(runWithExistingTab(workspaceId,'tab-1',callback)).rejects.toThrow('retired');
+ await expect(getLayout(workspaceId)).rejects.toThrow('retired');
+ await expect(restartTabSession(workspaceId,'pane-1','tab-1')).rejects.toThrow('retired');
+ expect(callback).not.toHaveBeenCalled();expect(await fs.readFile(resolveLayoutFile(workspaceId),'utf8')).toBe(original);
+});

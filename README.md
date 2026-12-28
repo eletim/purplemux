@@ -1,5 +1,7 @@
 # purplemux
 
+For an explicitly authorized fresh start, see [management migration](docs/management-migration.md). Ordinary upgrades never run it automatically. This fork's integration features are not implied by the upstream/npm version number.
+
 **Claude Code and Codex, many tasks at once. Faster.**
 
 Every session on a single screen. Uninterrupted, even on your phone.

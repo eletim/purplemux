@@ -1,3 +1,4 @@
+import {assertWorkspaceActive} from '@/lib/management-retirement';
 import {assertProjectWritable,bindingForWorkspace} from '@/lib/project-workspace-store';
 import fs from 'fs/promises';
 import path from 'path';
@@ -60,6 +61,8 @@ const withLock = async <T>(fn: () => Promise<T>): Promise<T> => {
   }
 };
 
+export const withLayoutMaintenance = withLock;
+
 export interface IEmptyWorkspaceLayoutResult {
   empty: boolean;
   tabCount: number;
@@ -100,6 +103,7 @@ export const removeWorkspaceLayout = async (
   commit: () => Promise<void>,
 ): Promise<void> =>
   withLock(async () => {
+    await assertWorkspaceActive(wsId);
     const layout = await readLayoutFile(resolveLayoutFile(wsId));
     if (layout) {
       for (const tab of collectAllTabs(layout.root)) {
@@ -126,6 +130,7 @@ export const removeWorkspaceLayoutIfEmpty = async (
   commit: () => Promise<void>,
 ): Promise<IEmptyWorkspaceLayoutResult> =>
   withLock(async () => {
+    await assertWorkspaceActive(wsId);
     const layout = await readLayoutForSafetyCheck(wsId);
     const tabCount = collectAllTabs(layout.root).length;
     const sessionPrefix = `pt-${wsId}-pane-`;
@@ -195,8 +200,10 @@ const readLayoutFileInternal = async (
   }
 };
 
-export const readLayoutFile = async (filePath: string): Promise<ILayoutData | null> =>
-  readLayoutFileInternal(filePath, true);
+export const readLayoutFile = async (filePath: string): Promise<ILayoutData | null> => {
+  const id=extractWsIdFromPath(filePath);if(id)await assertWorkspaceActive(id);
+  return readLayoutFileInternal(filePath, true);
+};
 
 export const readExistingLayout = async (wsId: string): Promise<ILayoutData | null> =>
   readLayoutFileInternal(resolveLayoutFile(wsId), false);
@@ -207,6 +214,7 @@ export const runWithExistingTab = async (
   callback: (tab: ITab) => void | Promise<void>,
 ): Promise<boolean> =>
   withLock(async () => {
+    await assertWorkspaceActive(wsId);
     const layout = await readLayoutFile(resolveLayoutFile(wsId));
     const tab = layout ? collectAllTabs(layout.root).find((candidate) => candidate.id === tabId) : null;
     if (!tab) return false;
@@ -220,6 +228,7 @@ const extractWsIdFromPath = (filePath: string): string | null => {
 };
 
 export const writeLayoutFile = async (data: ILayoutData, filePath: string): Promise<void> => {
+  const retiredId = extractWsIdFromPath(filePath);if(retiredId)await assertWorkspaceActive(retiredId);
   const contentKey = JSON.stringify({ root: data.root, activePaneId: data.activePaneId, diffSettings: data.diffSettings });
   const cache = g.__ptLayoutContentCache!;
 
@@ -383,6 +392,7 @@ export const createDefaultLayout = async (
 
 export const getLayout = async (wsId: string, defaultCwd?: string): Promise<ILayoutData> =>
   withLock(async () => {
+    await assertWorkspaceActive(wsId);
     const filePath = resolveLayoutFile(wsId);
     const existing = await readLayoutFile(filePath);
     if (existing) return existing;
@@ -597,6 +607,7 @@ export const ensureRegisteredTabSession = async (
     const { getWorkspaceById } = await import('@/lib/workspace-store');
     if (!(await getWorkspaceById(wsId))) return 'missing';
 
+    await assertWorkspaceActive(wsId);
     const layout = await readLayoutFile(resolveLayoutFile(wsId));
     const registered = layout
       ? collectAllTabs(layout.root).some((tab) => tab.id === tabId && tab.sessionName === sessionName)
@@ -636,6 +647,7 @@ export const reconcileTabCwd = async (sessionName: string): Promise<void> =>
 
 export const getFirstPaneTabs = async (wsId: string): Promise<{ tabs: ITab[]; activeTabId: string | null }> =>
   withLock(async () => {
+    await assertWorkspaceActive(wsId);
     const layout = await readLayoutFile(resolveLayoutFile(wsId));
     if (!layout) return { tabs: [], activeTabId: null };
     const first = collectPanes(layout.root)[0];

@@ -1,3 +1,4 @@
+import {retiredSession} from '@/lib/management-retirement';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { verifyCliToken } from '@/lib/cli-token';
 import { getStatusManager } from '@/lib/status-manager';
@@ -80,6 +81,8 @@ const handler = async (req: NextApiRequest, res: NextApiResponse) => {
     return res.status(403).json({ error: 'forbidden' });
   }
 
+  const session=req.query.tmuxSession||req.body?.session;
+  if(typeof session==='string'&&await retiredSession(session))return res.status(204).end();
   const provider = typeof req.query.provider === 'string' ? req.query.provider : 'claude';
   if (provider === 'codex') return handleCodexHook(req, res);
   return handleClaudeHook(req, res);
